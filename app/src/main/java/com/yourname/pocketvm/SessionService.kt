@@ -1,0 +1,188 @@
+package com.yourname.pocketvm
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+
+/**
+ * 前台服务 + WakeLock。下载、解压、会话都放在这里，切到后台也不会被
+ * Android 12+ 的 Phantom Process Killer 立刻回收。
+ */
+class SessionService : Service() {
+
+    companion object {
+        const val ACTION_INIT = "com.yourname.pocketvm.INIT"   // 确保 rootfs → 启动会话
+        const val ACTION_START = "com.yourname.pocketvm.START"  // 直接启动（已安装时）
+        const val ACTION_STOP = "com.yourname.pocketvm.STOP"
+        const val EXTRA_FORCE = "force_reinstall"
+        private const val CHANNEL = "pocketvm_session"
+        private const val NOTIF_ID = 1001
+
+        @Volatile var session: PtySession? = null
+        @Volatile var outputSink: ((String) -> Unit)? = null
+        @Volatile var exitSink: ((Int) -> Unit)? = null
+        @Volatile var progressSink: ((RootfsDownloader.Status) -> Unit)? = null
+    }
+
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var downloader: RootfsDownloader? = null
+    private val main = Handler(Looper.getMainLooper())
+
+    override fun onCreate() {
+        super.onCreate()
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL, "Linux 会话", NotificationManager.IMPORTANCE_LOW)
+        )
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                downloader?.cancelled = true
+                stopAll()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_INIT -> initAndStart(intent.getBooleanExtra(EXTRA_FORCE, false))
+            else -> startSession()
+        }
+        return START_STICKY
+    }
+
+    /** 首启闭环：缺 rootfs 就下载 → 校验 → 解压 → 装工具链提示 → 起会话 */
+    private fun initAndStart(force: Boolean) {
+        if (session != null) return
+        startForeground(NOTIF_ID, buildNotification("准备 Linux 环境…"))
+        holdWakeLock()
+
+        val mgr = RootfsManager(this)
+        if (mgr.isInstalled() && !force) {
+            startSession()
+            return
+        }
+
+        Thread {
+            fun say(s: String) { main.post { outputSink?.invoke(s + "\n") } }
+            fun emit(st: RootfsDownloader.Status) { main.post { progressSink?.invoke(st) } }
+
+            try {
+                // 可选：若 APK 的 assets 里内置了 rootfs，优先离线安装，不联网
+                if (hasBundledRootfs()) {
+                    say("[内置模式] 从 APK assets 解包 rootfs…")
+                    mgr.installFromAssets()
+                    say("[内置模式] 完成")
+                } else {
+                    say("[下载模式] ${RootfsSource.DISTRO_LABEL}")
+                    say("镜像直链：${RootfsSource.MIRRORS[0] + RootfsSource.FILE}")
+                    val dl = RootfsDownloader(this).also { downloader = it }
+                    val tarGz = dl.download(force) { emit(it) }
+                    say("[下载完成] 校验通过，开始解包…")
+                    updateNotification("正在解包 rootfs…")
+                    mgr.installFromTarball(tarGz)   // 下载器已做过 SHA-256 校验
+                    say("[解包完成] ${mgr.installStamp().lines().firstOrNull()}")
+                }
+
+                say("首次进入后执行： apt update && apt install -y build-essential git vim python3 cmake tmux")
+                main.post { startSession() }
+            } catch (e: InterruptedException) {
+                say("[已取消]")
+            } catch (e: Exception) {
+                say("[初始化失败] ${e.message}")
+                exitSink?.invoke(-1)
+            } finally {
+                downloader = null
+                if (session == null) {
+                    main.post {
+                        stopAll()          // 失败时也要释放 WakeLock，别空耗电
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }
+                }
+            }
+        }.apply { name = "pocketvm-init"; isDaemon = true; start() }
+    }
+
+    private fun hasBundledRootfs(): Boolean = try {
+        assets.open(RootfsSource.ASSET_NAME).close(); true
+    } catch (_: Exception) { false }
+
+    private fun holdWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PocketVM::Session")
+            .apply { acquire(30 * 60 * 1000L) }
+    }
+
+    private fun startSession() {
+        if (session != null) return
+        startForeground(NOTIF_ID, buildNotification("正在启动…"))
+        holdWakeLock()
+
+        val spec = try {
+            ProotLinuxBackend(this).buildLaunch()
+        } catch (e: Exception) {
+            exitSink?.invoke(-1)
+            outputSink?.invoke("[启动失败] ${e.message}\n")
+            stopAll()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
+
+        session = PtySession(
+            argv = spec.argv,
+            env = spec.env,
+            rows = spec.rows,
+            cols = spec.cols,
+            onOutput = { s -> outputSink?.invoke(s) },
+            onExit = { code ->
+                exitSink?.invoke(code)
+                ProotLinuxBackend(this).onSessionEnded(code)
+                stopAll()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            },
+        ).also { it.start() }
+
+        updateNotification("${ProotLinuxBackend(this).displayName} · 运行中")
+    }
+
+    private fun buildNotification(text: String): Notification {
+        val pi = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        return Notification.Builder(this, CHANNEL)
+            .setContentTitle("PocketVM")
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentIntent(pi)
+            .setOngoing(true)
+            .build()
+    }
+
+    private fun updateNotification(text: String) {
+        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(text))
+    }
+
+    private fun stopAll() {
+        session?.stop()
+        session = null
+        downloader?.cancelled = true
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+    }
+
+    override fun onDestroy() { stopAll(); super.onDestroy() }
+    override fun onBind(intent: Intent?): IBinder? = null
+}

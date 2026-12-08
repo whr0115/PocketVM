@@ -1,0 +1,18 @@
+*.iml
+.gradle/
+local.properties
+.idea/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.ap_
+*.aab
+*.jks
+*.keystore
+.DS_Store
+
+# 可选内置 rootfs：本地放 assets 供打包用，但不进版本库（约 27 MiB）
+app/src/main/assets/rootfs.tar.gz

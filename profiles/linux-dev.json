@@ -1,0 +1,39 @@
+{
+  "id": "linux-dev",
+  "name": "Linux 开发",
+  "backend": "proot-linux",
+  "entry": ["/bin/bash", "-l"],
+  "rows": 24,
+  "cols": 80,
+  "env": {
+    "HOME": "/root",
+    "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    "TERM": "xterm-256color",
+    "LANG": "C.UTF-8",
+    "SHELL": "/bin/bash",
+    "TMPDIR": "/tmp",
+    "SSL_CERT_FILE": "/etc/ssl/certs/ca-certificates.crt",
+    "XDG_CACHE_HOME": "/root/.cache",
+    "PROOT_TMP_DIR": "<filesDir>/tmp",
+    "LD_LIBRARY_PATH": ""
+  },
+  "notes": [
+    "宿主环境变量一律不继承，避免后续 Wine Profile 的 BOX64_* / Vulkan ICD 污染 ARM64 原生工具链",
+    "第二版加 wine Profile 时，只需新增 WINEPREFIX、BOX64_*、VK_ICD_FILENAMES、MESA_LOADER_DRIVER_OVERRIDE",
+    "Adreno 619 对应 VirGL 或 Turnip 试验版；Adreno 710 默认 VirGL（Winlator 官方列为 Turnip 不支持型号）；不要在 dev Profile 里注入图形驱动",
+    "第一版为单会话；多会话时把 PtySession 放进句柄表，按 Profile id 索引",
+    "Android 15 设备先跑 tools/device-probe.sh：PAGE_SIZE=16384 时 proot 与 rootfs 内二进制都要 16KB 对齐重编",
+    "荣耀平板9（骁龙6 Gen 1 / SM6450）与红米 Note 9 Pro（骁龙750G）都不具备可用 AVF，hasHardwareAccel() 一律返回 false"
+  ],
+  "first_run_apt": [
+    "apt update",
+    "apt install -y build-essential git vim neovim python3 cmake tmux"
+  ],
+  "acceptance": [
+    "gcc --version",
+    "git --version",
+    "python3 --version",
+    "vim 能进全屏编辑",
+    "切后台 10 分钟回来会话仍在"
+  ]
+}
