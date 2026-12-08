@@ -25,6 +25,26 @@ android {
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
+    // 固定签名：debug/release 统一使用仓库内 keystore，保证任何机器、任何一次构建签名一致。
+    // 这是自用/侧载项目，密钥与口令随私有仓库保存；如需上架商店请改用独立密钥并妥善保管。
+    signingConfigs {
+        create("pocketvm") {
+            storeFile = rootProject.file("keystore/pocketvm-release.jks")
+            storePassword = "pocketvm2026"
+            keyAlias = "pocketvm"
+            keyPassword = "pocketvm2026"
+        }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("pocketvm")
+        }
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("pocketvm")
+        }
+    }
+
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
