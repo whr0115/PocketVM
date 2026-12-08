@@ -8,8 +8,8 @@ android {
     compileSdk = 35
 
     // Android 15 起 AOSP 支持 16KB 页；自带 .so 必须用 NDK r28+ / AGP 8.5.1+ 重编。
-    // 这里不锁死 NDK 版本号，请在 Android Studio 里装 r28 及以上并在 local.properties 指定。
-    // ndkVersion = "28.0.13004108"
+    // 这里锁死 NDK r28：16KB 页对齐的 .so 必须由 r28+ 编译。
+    ndkVersion = "28.0.13004108"
 
     defaultConfig {
         applicationId = "com.yourname.pocketvm"
