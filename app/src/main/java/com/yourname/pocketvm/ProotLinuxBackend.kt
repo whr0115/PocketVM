@@ -15,15 +15,19 @@ class ProotLinuxBackend(private val ctx: Context) : EngineBackend {
 
     private val files: File get() = ctx.filesDir
     private val prootBin get() = File(files, "bin/proot")
+    private val prootLoader get() = File(files, "libexec/proot/loader")
     private val rootfs get() = File(files, "rootfs/ubuntu")
     private val shared get() = File(ctx.getExternalFilesDir(null), "shared")
 
     override fun buildLaunch(): LaunchSpec {
         require(prootBin.canExecute()) {
             if (prootBin.exists())
-                "proot 存在但不可执行：${prootBin.absolutePath}（点「导入 proot」重新选一次文件即可修复权限）"
+                "proot 存在但不可执行：${prootBin.absolutePath}（点「下载 proot」重装一次即可修复权限）"
             else
-                "缺少 proot：点上方「导入 proot」，选你下载好的 aarch64 二进制（见 README 4.2）"
+                "缺少 proot：点上方「下载 proot」自动装（175 KB 直链），或「导入 proot」选已下好的整包（见 README 4.2）"
+        }
+        require(prootLoader.exists()) {
+            "缺少 ${prootLoader.absolutePath}：proot 需要配套的 loader。请点「下载 proot」重装整包，不要只导入单个二进制"
         }
         require(File(rootfs, "bin/bash").exists() || File(rootfs, "usr/bin/bash").exists()) {
             "rootfs 未安装：${rootfs.absolutePath}（点「下载并启动」自动装，见 README 4.1）"
@@ -49,8 +53,13 @@ class ProotLinuxBackend(private val ctx: Context) : EngineBackend {
         // Box64 / Vulkan ICD / WINEPREFIX 只在该 Profile 的 env 里出现，不会污染 ARM64 原生工具链。
         val env = buildList {
             profile.env.forEach { (k, v) -> add("$k=$v") }
-            add("PROOT_TMP_DIR=${File(files, "tmp").absolutePath}")
+            add("PROOT_TMP_DIR=${File(files, "tmp").absolutePath}")   // Android 没有 /tmp
+            add("PROOT_LOADER=${prootLoader.absolutePath}")             // 显式指定，不靠相对路径猜
+            File(prootLoader.parentFile, "loader32").takeIf { it.exists() }?.let {
+                add("PROOT_LOADER_32=${it.absolutePath}")
+            }
             add("LD_LIBRARY_PATH=")   // 明确清空，别把宿主 Bionic 库带进 glibc 环境
+                                          // （这个 proot 只依赖 /system/lib64 的 libc/libdl，不受影响）
         }.toTypedArray()
 
         return LaunchSpec(argv, env, rows = 24, cols = 80)

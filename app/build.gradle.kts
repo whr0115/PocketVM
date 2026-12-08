@@ -16,7 +16,7 @@ android {
         minSdk = 26
         // ★ targetSdk 固定在 28：Android 10(API 29) 起，targetSdk>=29 的 App
         //   被 SELinux 禁止 exec() 自己私有数据目录里的文件（W^X）。
-        //   proot 由用户导入到 files/bin/，必须能被 exec —— Termux / ZeroTermux
+        //   proot 由 App 下载/导入到 files/bin/，必须能被 exec —— Termux / ZeroTermux
         //   也是把 targetSdk 锁在 28 来跑 proot 的。
         //   代价：上架 Play 不行（自用/侧载没问题），Android 14+ 会弹「旧版应用」提示。
         targetSdk = 28

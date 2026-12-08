@@ -27,6 +27,9 @@
         android:layout_height="wrap_content"
         android:orientation="horizontal">
 
+        <Button android:id="@+id/btnDownloadProot"
+            android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:text="下载 proot" />
         <Button android:id="@+id/btnImportProot"
             android:layout_width="0dp" android:layout_height="wrap_content"
             android:layout_weight="1" android:text="导入 proot" />

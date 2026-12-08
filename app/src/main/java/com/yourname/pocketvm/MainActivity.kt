@@ -44,6 +44,7 @@ class MainActivity : Activity() {
         btnStart.setOnClickListener { start(force = false) }
         findViewById<Button>(R.id.btnStop).setOnClickListener { stop() }
         findViewById<Button>(R.id.btnBattery).setOnClickListener { openBatterySettings() }
+        findViewById<Button>(R.id.btnDownloadProot).setOnClickListener { downloadProot() }
         findViewById<Button>(R.id.btnImportProot).setOnClickListener { pickProot() }
         findViewById<Button>(R.id.btnReinstall).setOnClickListener { start(force = true) }
         findViewById<Button>(R.id.btnSend).setOnClickListener { send() }
@@ -61,14 +62,14 @@ class MainActivity : Activity() {
         }
 
         append("PocketVM 0.1 · 自研 PTY + PRoot\n")
-        append("rootfs：${RootfsSource.DISTRO_LABEL}（国内镜像 HTTPS 直链，非网盘）\n\n")
+        append("rootfs：${RootfsSource.DISTRO_LABEL}（国内镜像 HTTPS 直链，非网盘）\n")
+        append("proot：${ProotSource.MIRRORS[0] + ProotSource.FILE}\n\n")
         refreshStatus()
     }
 
     private fun refreshStatus() {
         val mgr = RootfsManager(this)
-        val prootOk = ProotImporter.isPresent(this)
-        val prootTag = if (prootOk) "proot ✓" else "proot ✗ 待导入"
+        val prootTag = ProotInstaller.statusText(this)
         if (mgr.isInstalled()) {
             status.text = "环境已就绪 · ${mgr.installStamp().lines().firstOrNull()} · $prootTag"
             btnStart.text = "启动 Linux"
@@ -79,9 +80,34 @@ class MainActivity : Activity() {
         progress.visibility = android.view.View.GONE
     }
 
-    /** 用系统文件选择器把下载好的 proot 复制进 App 私有目录，全程手机端完成 */
+    /** 一键：直链下载 175 KB 整包 → SHA-256 校验 → 解包 → 装 proot + loader */
+    private fun downloadProot() {
+        append("\n[下载 proot 整包…]\n")
+        append("直链：${ProotSource.MIRRORS[0] + ProotSource.FILE}\n")
+        Thread {
+            fun say(s: String) = handler.post { status.text = s; append("[i] $s\n") }
+            try {
+                val tarGz = ProotInstaller.download(this) { say(it) }.getOrThrow()
+                say("校验通过，正在解包安装…")
+                val msg = ProotInstaller.installFromTarGz(this, tarGz).getOrThrow()
+                handler.post {
+                    append("[✓] $msg\n")
+                    append("现在点「启动 Linux」即可。\n")
+                    refreshStatus()
+                }
+            } catch (e: Exception) {
+                handler.post {
+                    append("[✗] 安装失败：${e.message}\n")
+                    append("可改用「导入 proot」选已下好的 ${ProotSource.FILE} 整包。\n")
+                    refreshStatus()
+                }
+            }
+        }.apply { name = "pocketvm-proot"; isDaemon = true; start() }
+    }
+
+    /** 用系统文件选择器把下载好的 proot 整包导入，全程手机端完成 */
     private fun pickProot() {
-        append("\n[选择已下载的 proot 二进制…]\n")
+        append("\n[选择已下载的 ${ProotSource.FILE} 整包…]\n")
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"

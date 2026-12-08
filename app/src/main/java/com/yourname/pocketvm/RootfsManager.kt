@@ -43,6 +43,13 @@ class RootfsManager(private val ctx: Context) {
         return md.digest().joinToString("") { "%02x".format(it) }
     }
 
+    /** 通用 tar.gz 解包（供 proot 包等其它资产复用，复用同一套 ustar + 权限位逻辑） */
+    fun extractTarGz(tarGz: File, dest: File) {
+        require(tarGz.exists()) { "找不到压缩包：${tarGz.absolutePath}" }
+        dest.mkdirs()
+        GZIPInputStream(tarGz.inputStream()).use { gz -> untar(gz, dest) }
+    }
+
     /** 从任意 tar.gz 安装（下载器 / adb push 都走这里） */
     fun installFromTarball(tarGz: File, expectedSha256: String? = null) {
         require(tarGz.exists()) { "找不到 rootfs 包：${tarGz.absolutePath}" }

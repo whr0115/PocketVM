@@ -13,11 +13,11 @@
 | 解压后用 **Android Studio → Build → 生成 debug APK** | ✅ | 工程已补齐 gradle wrapper、`gradle.properties`、CMake；Sync 后可直接出 APK |
 | 装上 APK → 下载 rootfs → 跑 gcc | ✅ | 点「启动 Linux」自动拉 Ubuntu ARM64 rootfs（HTTPS 直链、断点续传、SHA-256 校验、解包） |
 | 完全离线（不联网）也能装环境 | ✅ 可选 | 跑 `bash tools/fetch-rootfs.sh` 把 rootfs 塞进 `assets/`，重新打包 APK（约 +27 MiB） |
-| 导入已下载好的 proot | ✅ | 手机端点 **「导入 proot」→ 选文件**，自动复制到私有目录并加可执行位，**不需要电脑 / adb / root** |
+| 装 proot（含 loader） | ✅ | 点 **「下载 proot」** 自动拉 175 KB 直链整包并校验安装；或「导入 proot」选已下好的整包。**不需要电脑 / adb / root** |
 
 ⚠️ **手机上的 APK 编辑器 / MT 管理器 / 在线打包器不适用**：这是 Gradle 源码工程（Kotlin + C/JNI），不是拿来反编译改现有 APK 的素材。
 
-**装完 APK 只差两步**：① 点「启动 Linux」下 rootfs（你截图里已显示「环境已就绪」，说明这步完成了）→ ② 点「导入 proot」选你下载好的二进制。
+**装完 APK 只差两步**：① 点「启动 Linux」下 rootfs → ② 点「下载 proot」。两个都是直链、都会校验 SHA-256。
 
 ### 从解压到出 APK（第一次约 10~20 分钟，需联网）
 
@@ -25,11 +25,11 @@
 2. **Android Studio（Ladybug 或更新）→ File → Open → 选 `PocketVM/` 目录**（不是选 zip）
 3. 装好 **JDK 17、NDK r28+、CMake 3.22.1**（SDK Manager 里勾）；首次 Sync 会自动下载 Gradle 8.7 + AGP 8.5.2 + Kotlin 2.0.0
 4. 菜单 **Build → Build App Bundle(s) / APK(s) → Build APK(s)**，产物在 `app/build/outputs/apk/debug/`
-5. `adb install` 到平板 → 点「启动 Linux」下 rootfs → 点「导入 proot」选文件 → 跑 **2. 验收标准**
+5. `adb install` 到平板 → 点「启动 Linux」下 rootfs → 点「下载 proot」→ 跑 **2. 验收标准**
 
 也可以命令行：`./gradlew :app:assembleDebug`（Windows 用 `gradlew.bat`）。
 
-> ⚠️ **已装的旧版 APK 要重新构建一次**：旧版 `targetSdk 35` 在 Android 10+ 会被 SELinux 禁止执行私有目录里的 proot（W^X 限制），文件放进去也跑不起来。新版已把 `targetSdk` 锁到 28（Termux / ZeroTermux 同样做法），并新增「导入 proot」按钮。签名不变、`versionCode` 不变，可直接覆盖安装。
+> ⚠️ **已装的旧版 APK 要重新构建一次**：旧版 `targetSdk 35` 在 Android 10+ 会被 SELinux 禁止执行私有目录里的 proot（W^X 限制），文件放进去也跑不起来。新版已把 `targetSdk` 锁到 28（Termux / ZeroTermux 同样做法），并新增「下载 proot / 导入 proot」按钮。签名不变、`versionCode` 不变，可直接覆盖安装。
 
 ## 0. 先说清楚一个事实
 
@@ -73,7 +73,7 @@ adb shell getconf PAGE_SIZE
 
 ### ③ Android 15 带来的新麻烦（必须处理）
 
-- **16KB 页**：`getconf PAGE_SIZE` 返回 `16384` 时，所有自带 `.so` 必须 NDK r28+ / AGP 8.5.1+ 重编并按 16KB 对齐，否则装不上或闪退 。骨架保留 `compileSdk 35`，但把 **`targetSdk` 锁在 28**（绕开 W^X，见 4.2）；`CMakeLists.txt` 显式加了 `-z,max-page-size=16384`。注意 Play 的 16KB 强制要求只针对 targetSdk 35+ 的上架应用，自用侧载不受此限，但内核真是 16KB 页时旧二进制仍可能加载失败。**更关键的是 `proot`**：别塞旧 prebuilt，必须用同一套 NDK 重新交叉编译；rootfs 里若出现 `Exec format error` / 加载失败，也是 ELF 对齐问题，要换已适配 16KB 的 rootfs 或回到 4KB 页设备。返回 `4096` 则无事。
+- **16KB 页**：`getconf PAGE_SIZE` 返回 `16384` 时，所有自带 `.so` 必须 NDK r28+ / AGP 8.5.1+ 重编并按 16KB 对齐，否则装不上或闪退 。骨架保留 `compileSdk 35`，但把 **`targetSdk` 锁在 28**（绕开 W^X，见 4.2）；`CMakeLists.txt` 显式加了 `-z,max-page-size=16384`。注意 Play 的 16KB 强制要求只针对 targetSdk 35+ 的上架应用，自用侧载不受此限，但内核真是 16KB 页时旧二进制仍可能加载失败。**`proot` 同理**：用 4.2 的直链整包（NDK 构建、静态链 talloc）；若报 `Exec format error` / `TLS segment underaligned`，说明该构建是旧 4KB 页的，需换 NDK r28+ 重编版本。rootfs 内二进制若出现同类加载失败，也是 ELF 对齐问题。返回 `4096` 则无事。
 - **后台更严**：Phantom Process Killer 仍在，前台服务 + WakeLock 之外，荣耀同样要手动关电池优化、开自启动、最近任务加锁（见 4.6，路径换成 MagicOS 的设置项）。
 - **权限**：`POST_NOTIFICATIONS` 运行时申请、`FOREGROUND_SERVICE_DATA_SYNC` 已在 Manifest 声明；Android 15 对前台服务时长有约束，长任务仍建议 `tmux` 兜底。
 
@@ -94,20 +94,20 @@ adb shell getconf PAGE_SIZE
 
 | 组件 | 作用 | 来源方式 |
 |---|---|---|
-| `proot` | 路径重写 / 免 root 容器 | 自己用 NDK 交叉编译，产物放 `files/bin/` |
+| `proot` + `loader` | 路径重写 / 免 root 容器 | 上游静态 aarch64 预编译整包，运行时从 4.2 的 HTTPS 直链下载，装到 `files/bin/` 与 `files/libexec/proot/` |
 | Ubuntu ARM64 rootfs | 标准 glibc 用户空间 | Ubuntu 官方 ubuntu-base，国内镜像 HTTPS 直链下载（见 4.1），SHA-256 校验后解压 |
 | bash / gcc / git / neovim | 你要跑的 Linux 程序 | 进 rootfs 后 `apt install` |
 | xterm.js（可选，第二版） | 终端 ANSI 渲染 | 前端库，放进 assets |
 
 App 本身（UI、会话调度、PTY、前台服务、Profile 管理、rootfs 生命周期）全部自己写。
 
-⚠️ **许可证**：不要复制 ZeroTermux 的 Java 代码 —— 它声明 GPL 且写了「禁止商用」。本骨架只参考「PRoot + Profile + 前台会话」这个架构思路。各独立组件你分发时自行核对各自许可证（proot 是 GPL，rootfs 内是 Ubuntu 各包许可证）。
+⚠️ **许可证**：不要复制 ZeroTermux 的 Java 代码 —— 它声明 GPL 且写了「禁止商用」。本骨架只参考「PRoot + Profile + 前台会话」这个架构思路。各独立组件分发时自行核对许可证：proot 本体 GPL（构建仓库 `green-green-avk/build-proot-android` 标 MIT），rootfs 内为 Ubuntu 各包许可证，二者都**只作为独立二进制被调用、不链接进 App**。
 
 ## 2. 第一版验收标准
 
 在这台真机上：
 
-1. 点「下载并启动」→ 进度条跑完 → 自动解包 → 点「导入 proot」选文件 → 状态变成 `proot ✓` → 出现 bash 提示符（断网重进能续传）
+1. 点「下载并启动」→ 进度条跑完 → 自动解包 rootfs → 点「下载 proot」→ 状态变成 `proot ✓（含 loader）` → 出现 bash 提示符（断网重进能续传）
 2. 敲 `gcc --version`、`git --version`、`python3 --version` 有输出
 3. `vim` 能进全屏编辑（说明 PTY + `TIOCSWINSZ` + 信号都通了）
 4. 切到后台 10 分钟回来，会话还在（说明保活生效）
@@ -129,7 +129,9 @@ PocketVM/
 │   ├── RootfsSource.kt                # rootfs 直链 / 镜像列表 / SHA-256
 │   ├── RootfsDownloader.kt            # 多镜像 fallback + Range 断点续传 + 校验
 │   ├── RootfsManager.kt               # SHA-256 / tar 解包（含权限位）/ assets 内置
-│   ├── ProotImporter.kt               # SAF 导入 proot + ELF/架构/依赖校验 + chmod
+│   ├── ProotSource.kt                 # proot 三条直链 / SHA-256 / 包结构说明
+│   ├── ProotInstaller.kt              # 下载 + 校验 + 解包 + 装 proot/loader + SAF 导入
+│   ├── ProotImporter.kt               # 兼容旧调用的薄封装
 │   ├── SessionService.kt              # 前台服务：下载 → 解压 → 起会话
 │   └── MainActivity.kt                # 终端 UI + 下载进度条
 ├── profiles/linux-dev.json            # Profile 环境变量清单（文档 + 后续配置源）
@@ -189,49 +191,89 @@ https://mirror.sjtu.edu.cn/ubuntu-cdimage/ubuntu-base/releases/22.04/release/SHA
 
 `tools/fetch-rootfs.sh` 会自己下、自己校验、放到 `app/src/main/assets/rootfs.tar.gz`；该文件已加进 `.gitignore`，只用于本地打包不进版本库。
 
-### 4.2 把下载好的 proot 放进去（手机端两步，不用电脑）
+### 4.2 proot 的下载地址，以及怎么装
 
-**① 点「导入 proot」→ 在文件选择器里选你下载的那个文件**（一般在 `下载 / Download` 目录）。App 会自动：
+#### 直链（非网盘，实测 2026-12-08 全部 200、字节一致）
 
-- 复制到 `/data/user/0/com.yourname.pocketvm/files/bin/proot`
-- `chmod +x`（Android 私有目录默认不可执行，这步最关键）
-- 校验 **ELF / 64 位 / AArch64**，选错文件（zip、脚本、x86、armhf）会直接提示而不是静默失败
-- 顺带检测是否依赖 `libtalloc.so`，是的话提前警告（见下方「兼容性」）
+```
+https://cdn.jsdelivr.net/gh/green-green-avk/build-proot-android@master/packages/proot-android-aarch64.tar.gz
+https://raw.githubusercontent.com/green-green-avk/build-proot-android/master/packages/proot-android-aarch64.tar.gz
+https://github.com/green-green-avk/build-proot-android/raw/master/packages/proot-android-aarch64.tar.gz
+```
 
-**② 点「启动 Linux」**，状态栏会变成 `proot ✓`。
+上游仓库：https://github.com/green-green-avk/build-proot-android/tree/master/packages （MIT）
 
-界面第二行两个按钮：`导入 proot` / `重装 rootfs`（后者只清 rootfs 重新下，不动 proot）。
+- 文件名：`proot-android-aarch64.tar.gz`
+- 大小：**179,448 字节（175 KB）**
+- SHA-256：`9629eb30cdf86e95c6ba681f8ab89c6fdaa9eca093d5577163513c99af5ca281`
+
+包内 4 个文件（已解包实测）：
+
+| 路径 | 大小 | 说明 |
+|---|---|---|
+| `root/bin/proot` | 209 KB | PIE aarch64，`DT_NEEDED` **只有** `libdl.so` / `libc.so`（都是 Android 系统库） |
+| `root/bin/proot-userland` | 212 KB | USERLAND 变体，本工程不用 |
+| `root/libexec/proot/loader` | 5.5 KB | 静态 ELF，PRoot 注入 guest 进程用，**必须有** |
+| `root/libexec/proot/loader32` | 5.8 KB | 32 位 guest 用 |
+
+#### 为什么是它，不是 Termux 的 proot
+
+把 USTC 镜像上的官方 `proot_5.1.107.104_aarch64.deb` 解包实测过：它是动态 PIE，`DT_NEEDED = libtalloc.so.2 + libandroid-shmem.so`，`RUNPATH` 还硬编码 `/data/data/com.termux/files/usr/lib`。脱离 Termux 直接抠出来必报 `CANNOT LINK EXECUTABLE`。上面这个包把 talloc **静态链进去**了，上游描述就是 "statically linked with libtalloc, with unbundled loader and freely relocatable"，只依赖 Bionic 系统库，放哪都能跑。
+
+#### 装法 A：App 内一键（推荐，不用电脑）
+
+点 **「下载 proot」**：自动走 jsDelivr → raw.githubusercontent → GitHub raw 三镜像 fallback，下完校验 SHA-256，解包成：
+
+```
+files/bin/proot
+files/libexec/proot/loader      ← 正好是 proot 默认的 ../libexec/proot/loader
+files/libexec/proot/loader32
+```
+
+全部 `chmod +x`，状态栏变成 `proot ✓（含 loader）`。启动时 env 还会显式给一份 `PROOT_LOADER` 兜底。
+
+#### 装法 B：手动下载后导入
+
+浏览器/下载器打开上面任一链接 → 点 **「导入 proot」** 选这个 `.tar.gz` → App 同样自动解包安装。导入器会嗅 gzip 魔数判断整包；选成 ELF 单文件也能放进去，但会明确警告缺 loader。
+
+> ⚠️ **别只导入单个 `proot` 文件**：它运行时要找 loader，只抠主程序会报 `loader was not found or doesn't work`。一定用整包。
+
+界面第二行三个按钮：`下载 proot` / `导入 proot` / `重装 rootfs`（后者只清 rootfs 重新下，不动 proot）。
 
 #### 为什么必须走这一步
 
-`proot` 是独立二进制（几 MB），按「不要别人的」边界作为被 `exec` 调用的组件，不塞进 APK。而 Android 10(API 29) 起对 **targetSdk ≥ 29** 的 App 加了 W^X 限制：不允许 `exec()` 自己私有数据目录里的文件。所以本工程把 **targetSdk 锁在 28**（Termux、ZeroTermux 也是这么跑 proot 的），`files/bin/proot` 才可执行。
+`proot` 是独立二进制（约 200 KB + 两个 loader），按「不要别人的」边界作为被 `exec` 调用的组件，不塞进 APK。而 Android 10(API 29) 起对 **targetSdk ≥ 29** 的 App 加了 W^X 限制：不允许 `exec()` 自己私有数据目录里的文件。所以本工程把 **targetSdk 锁在 28**（Termux、ZeroTermux 也是这么跑 proot 的），`files/bin/proot` 才可执行。
 
 > 如果你以后要上架 Play（要求 targetSdk 34+），就得改用 `jniLibs/arm64-v8a/libproot.so` + `useLegacyPackaging=true`，从 `applicationInfo.nativeLibraryDir` 启动，不能再用 `files/bin/`。自用/侧载不用管。
 
-#### 备选：有电脑时用 adb（效果一样）
+#### 备选：有电脑时用 adb（效果一样，注意要带 loader）
 
 ```bash
-adb push proot /data/local/tmp/proot
-adb shell "run-as com.yourname.pocketvm mkdir -p files/bin && \
-           cp /data/local/tmp/proot files/bin/proot && \
-           chmod 755 files/bin/proot"
+# 先在开发机解包
+tar -xzf proot-android-aarch64.tar.gz
+adb push root/bin/proot            /data/local/tmp/proot
+adb push root/libexec/proot/loader /data/local/tmp/loader
+adb shell "run-as com.yourname.pocketvm sh -c '\
+  mkdir -p files/bin files/libexec/proot && \
+  cp /data/local/tmp/proot  files/bin/proot && \
+  cp /data/local/tmp/loader files/libexec/proot/loader && \
+  chmod 755 files/bin/proot files/libexec/proot/loader'"
 ```
-（`run-as` 要求 APK 是 debug 包；release 包未 debuggable 时只能用上面的导入按钮。）
+（`run-as` 要求 APK 是 debug 包；release 包未 debuggable 时只能用 App 内按钮。）
 
-#### 兼容性：你下的 proot 是哪一种？
+#### 兼容性：别的 proot 能不能用
 
-| 类型 | 能不能用 | 怎么判断 |
-|---|---|---|
-| **静态 aarch64** 单文件 | ✅ 最稳 | 导入时不会弹 libtalloc 警告；`file` 显示 `statically linked` |
-| Termux 的 `proot` 包（动态版） | ⚠️ 多半不行 | 导入会警告「检测到 libtalloc.so 依赖」。脱离 Termux 的 `$PREFIX` 会报 `CANNOT LINK EXECUTABLE: library "libtalloc.so" not found`，还得把 `libtalloc.so`、`libandroid-shmem.so` 一起打包并 patchelf 改 DT_NEEDED |
-| `proot-static` 的 32 位 armhf | ❌ | 导入会拦下「这是 32 位 ELF」 |
-| x86_64 / 压缩包 / `.deb` | ❌ | 导入会拦下 |
+| 类型 | 结论 |
+|---|---|
+| 上面的 `proot-android-aarch64.tar.gz` **整包** | ✅ 推荐，只依赖系统 libc/libdl |
+| 只把整包里的 `proot` 单文件抠出来 | ⚠️ 缺 loader，启动会失败 |
+| Termux `pkg install proot` 装的动态版 | ❌ 缺 `libtalloc.so.2` / `libandroid-shmem.so`，且 RUNPATH 指向 Termux 私有目录 |
+| `proot-static` 的 32 位 armhf | ❌ 导入器按 ELF class 拦下 |
+| x86_64 / `.deb` / 别的压缩包 | ❌ 导入器拦下或提示解包后找不到 proot |
 
-推荐来源：**静态编译的 Android arm64 版**，例如 `build-proot-android` / `proot-portable-android-binaries` 这类项目的 aarch64 产物，或者自己用 NDK 从 `termux/proot` 源码交叉编译（静态链入 libtalloc）。直接把 Termux 里 `pkg install proot` 装出来的那个文件抠出来，通常会踩上面的动态库坑。
+若报 `Exec format error` / `TLS segment underaligned`，说明二进制按旧 4KB 页编、与 16KB 页内核不兼容，换用 NDK r28+ 重编的版本。
 
-导入后若报 `Exec format error` / `TLS segment underaligned`，说明二进制是按旧 4KB 页编的、和 16KB 页内核不兼容，换用 NDK r28+ 重编的版本。
-
-> 代码里已设 `PROOT_TMP_DIR`（Android 没有 `/tmp`），这是 proot 在 Android 上跑的必要条件。
+> 代码里已设 `PROOT_TMP_DIR`（Android 没有 `/tmp`）、`PROOT_LOADER`、`PROOT_LOADER_32`，这三个是 proot 在 Android 上跑的必要条件。
 
 ### 4.3 进入环境后装工具链
 
@@ -243,10 +285,11 @@ apt update && apt install -y build-essential git vim neovim python3 cmake tmux
 
 ### 4.4 构建
 
-- Android Studio（Ladybug 或更新）、JDK 17、**NDK r28+ / AGP 8.5.1+**、CMake
+- Android Studio（Ladybug 或更新）、JDK 17、**NDK 28.0.13004108**（`build.gradle.kts` 已锁死）/ AGP 8.5.1+、CMake
+- 一键构建发布脚本：`bash scripts/build-release.sh`
 - `compileSdk 35 / minSdk 26 / targetSdk 28`（**不要改成 35**，否则 proot 无法从私有目录 exec，见 4.2），纯 Kotlin + 少量 C，无第三方 UI 库
 - 首次 Sync 会编 `pty_bridge.c`；产物含 `.so`，上架 Android 15+ 必须过 16KB 对齐检查
-- 别忘了 `proot` 也用同一套 NDK 重编（16KB 页设备的硬要求）
+- `proot` 不参与 Gradle 构建，是运行时从 4.2 的直链下载/导入的独立二进制，APK 里没有它
 
 ### 4.5 换机自检（买回来第一件事）
 
@@ -290,7 +333,8 @@ Android 12 的 Phantom Process Killer 会 SIGKILL 后台子进程（`signal 9`�
 - 真正的 ANSI 终端渲染（第一版用 TextView 回显，能跑 vim 但体验粗糙）→ 换 WebView + xterm.js + 本地 WebSocket
 - 多会话句柄表（现在单会话）
 - 首次进入自动执行 `apt install`（现在要手敲一次，配置在 `profiles/linux-dev.json` 的 `first_run_apt`）
-- `proot` 也做成首启自动下载（需要找到长期可用的静态 aarch64 直链）；目前用「导入 proot」按钮，已免 adb
+- 把 proot 下载并进首启流程（现在要单独点一下「下载 proot」）
+- 镜像失效时的自动探测与用户自定义 URL 输入
 - 上架 Play 时改用 `jniLibs/libproot.so` + `nativeLibraryDir`，把 targetSdk 提回 34+
 - Profile 的 JSON 解析与卡片式切换 UI
 - AVF 后端能力探测（换到新旗舰时才用得上）
