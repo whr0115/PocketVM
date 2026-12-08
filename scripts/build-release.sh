@@ -261,7 +261,11 @@ commit_and_push() {
   fi
   local auth
   auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
-  git -c http.extraHeader="Authorization: Basic $auth" push origin "HEAD:main"
+  if ! git -c http.extraHeader="Authorization: Basic $auth" push origin "HEAD:main"; then
+    warn "推送被拒绝（远端有新提交），rebase 后重试"
+    git -c http.extraHeader="Authorization: Basic $auth" pull --rebase origin main
+    git -c http.extraHeader="Authorization: Basic $auth" push origin "HEAD:main"
+  fi
   log "已推送到 origin/main"
 }
 
