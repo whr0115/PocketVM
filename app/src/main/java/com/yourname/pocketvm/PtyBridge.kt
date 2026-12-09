@@ -27,8 +27,9 @@ class PtySession(
     private val env: Array<String>,
     private val rows: Int = 24,
     private val cols: Int = 80,
-    private val onOutput: (String) -> Unit,
+    private val onOutput: (String) -> Unit,                 // 日志 / 文本降级
     private val onExit: (Int) -> Unit,
+    private val onRawOutput: ((ByteArray) -> Unit)? = null, // xterm.js：原始字节，不提前解码
 ) {
     private var fd = -1
     private var pid = -1
@@ -52,7 +53,9 @@ class PtySession(
             while (running) {
                 val n = try { input.read(buf) } catch (_: Exception) { -1 }
                 if (n <= 0) break
-                onOutput(String(buf, 0, n, Charsets.UTF_8))
+                val chunk = buf.copyOf(n)
+                onRawOutput?.invoke(chunk)                       // 交给 xterm（流式 UTF-8 解码）
+                onOutput(String(chunk, Charsets.UTF_8))          // 日志/降级（可能跨块，仅作兜底）
             }
         }.apply { name = "pty-reader"; isDaemon = true; start() }
 

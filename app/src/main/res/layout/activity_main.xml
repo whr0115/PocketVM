@@ -3,14 +3,13 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:padding="12dp"
+    android:padding="10dp"
     android:background="#101418">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal">
-
         <Button android:id="@+id/btnStart"
             android:layout_width="0dp" android:layout_height="wrap_content"
             android:layout_weight="1" android:text="启动 Linux" />
@@ -26,7 +25,6 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal">
-
         <Button android:id="@+id/btnDownloadProot"
             android:layout_width="0dp" android:layout_height="wrap_content"
             android:layout_weight="1" android:text="下载 proot" />
@@ -38,11 +36,26 @@
             android:layout_weight="1" android:text="重装 rootfs" />
     </LinearLayout>
 
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+        <Button android:id="@+id/btnStorage"
+            android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:text="存储权限" />
+        <Button android:id="@+id/btnTextMode"
+            android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:text="文本模式" />
+        <Button android:id="@+id/btnDesktop"
+            android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:text="桌面 / VNC" />
+    </LinearLayout>
+
     <TextView android:id="@+id/status"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:textSize="12sp"
+        android:layout_marginTop="5dp"
+        android:textSize="11sp"
         android:textColor="#90CAF9"
         android:text="检查环境中…" />
 
@@ -53,33 +66,38 @@
         android:max="100"
         android:visibility="gone" />
 
-    <ScrollView android:id="@+id/scroll"
+    <!-- xterm.js 主渲染区；textOutput 是 WebView 加载失败时的纯文本降级 -->
+    <FrameLayout android:id="@+id/termHost"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="6dp"
         android:background="#000000">
 
-        <TextView android:id="@+id/output"
+        <ScrollView
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:padding="8dp"
-            android:typeface="monospace"
-            android:textSize="12sp"
-            android:textColor="#C8E6C9"
-            android:textIsSelectable="true" />
-    </ScrollView>
+            android:layout_height="match_parent">
+            <TextView android:id="@+id/textOutput"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:padding="6dp"
+                android:typeface="monospace"
+                android:textSize="11sp"
+                android:textColor="#C8E6C9"
+                android:textIsSelectable="true" />
+        </ScrollView>
+    </FrameLayout>
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="6dp"
         android:orientation="horizontal">
 
         <EditText android:id="@+id/input"
             android:layout_width="0dp" android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:hint="输入命令，如 gcc --version"
+            android:hint="备用输入行（也可直接点终端用软键盘）"
             android:inputType="text"
             android:singleLine="true"
             android:textColor="#FFFFFF"

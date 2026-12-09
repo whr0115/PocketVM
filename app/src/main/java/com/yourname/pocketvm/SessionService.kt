@@ -28,8 +28,10 @@ class SessionService : Service() {
 
         @Volatile var session: PtySession? = null
         @Volatile var outputSink: ((String) -> Unit)? = null
+        @Volatile var rawOutputSink: ((ByteArray) -> Unit)? = null
         @Volatile var exitSink: ((Int) -> Unit)? = null
         @Volatile var progressSink: ((RootfsDownloader.Status) -> Unit)? = null
+        @Volatile var startedSink: (() -> Unit)? = null
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
@@ -59,25 +61,42 @@ class SessionService : Service() {
         return START_STICKY
     }
 
-    /** 首启闭环：缺 rootfs 就下载 → 校验 → 解压 → 装工具链提示 → 起会话 */
+    /** 全闭环：缺 proot 就补、缺 rootfs 就装 → 起会话。公共目录已有系统则直接复用 */
     private fun initAndStart(force: Boolean) {
         if (session != null) return
         startForeground(NOTIF_ID, buildNotification("准备 Linux 环境…"))
         holdWakeLock()
 
-        val mgr = RootfsManager(this)
-        if (mgr.isInstalled() && !force) {
-            startSession()
-            return
-        }
-
         Thread {
-            fun say(s: String) { main.post { outputSink?.invoke(s + "\n") } }
+            fun say(s: String) {
+                val line = s + "\r\n"
+                main.post {
+                    outputSink?.invoke(line)                       // 文本降级缓冲
+                    rawOutputSink?.invoke(line.toByteArray(Charsets.UTF_8))  // xterm 主渲染
+                }
+            }
             fun emit(st: RootfsDownloader.Status) { main.post { progressSink?.invoke(st) } }
 
             try {
-                // 可选：若 APK 的 assets 里内置了 rootfs，优先离线安装，不联网
-                if (hasBundledRootfs()) {
+                val mgr = RootfsManager(this)
+                val storage = StorageManager.resolve(this)
+                say("[存储] ${StorageManager.statusText(this)}")
+                StorageManager.ensureLayout(this)
+
+                // ① proot 在私有目录，换签名重装会丢 → 自动补，不用用户再点一次
+                if (!ProotInstaller.isInstalled(this)) {
+                    say("[proot] 未安装，自动下载整包…")
+                    val tar = ProotInstaller.download(this) { say("[proot] $it") }.getOrThrow()
+                    say(ProotInstaller.installFromTarGz(this, tar).getOrThrow())
+                } else {
+                    say("[proot] 已就绪")
+                }
+
+                // ② rootfs 在公共目录，重装后 stamp 还在 → 不重下、不丢 home
+                if (mgr.isInstalled() && !force) {
+                    say("[rootfs] 复用已有系统：${mgr.rootfsDir.absolutePath}")
+                    say("[home] 用户目录：${File(storage, "home").absolutePath}（写的东西都在这）")
+                } else if (hasBundledRootfs()) {
                     say("[内置模式] 从 APK assets 解包 rootfs…")
                     mgr.installFromAssets()
                     say("[内置模式] 完成")
@@ -88,11 +107,13 @@ class SessionService : Service() {
                     val tarGz = dl.download(force) { emit(it) }
                     say("[下载完成] 校验通过，开始解包…")
                     updateNotification("正在解包 rootfs…")
-                    mgr.installFromTarball(tarGz)   // 下载器已做过 SHA-256 校验
+                    mgr.installFromTarball(tarGz)
                     say("[解包完成] ${mgr.installStamp().lines().firstOrNull()}")
+                    say("[已写入] 国内 apt 源 / DNS / CA 证书，可直接 apt update")
                 }
 
-                say("首次进入后执行： apt update && apt install -y build-essential git vim python3 cmake tmux")
+                say("装工具链： apt update && apt install -y build-essential git vim python3 cmake tmux")
+                say("开桌面：   bash /mnt/host/config/start-desktop.sh")
                 main.post { startSession() }
             } catch (e: InterruptedException) {
                 say("[已取消]")
@@ -145,6 +166,7 @@ class SessionService : Service() {
             rows = spec.rows,
             cols = spec.cols,
             onOutput = { s -> outputSink?.invoke(s) },
+            onRawOutput = { b -> rawOutputSink?.invoke(b) },
             onExit = { code ->
                 exitSink?.invoke(code)
                 ProotLinuxBackend(this).onSessionEnded(code)
@@ -154,6 +176,9 @@ class SessionService : Service() {
             },
         ).also { it.start() }
 
+        main.post {
+            startedSink?.invoke()   // 让 xterm fit 一次，PTY 行列数与屏幕对齐
+        }
         updateNotification("${ProotLinuxBackend(this).displayName} · 运行中")
     }
 

@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<link rel="stylesheet" href="xterm.min.css">
+<style>
+  html, body { height:100%; margin:0; padding:0; background:#000000; overflow:hidden; }
+  #terminal { height:100%; width:100%; }
+  .xterm { padding: 4px; }
+</style>
+</head>
+<body>
+<div id="terminal"></div>
+<script src="xterm.min.js"></script>
+<script src="xterm-addon-fit.min.js"></script>
+<script>
+(function () {
+  var term = new Terminal({
+    fontSize: 13,
+    fontFamily: 'monospace, "DejaVu Sans Mono", monospace',
+    lineHeight: 1.15,
+    cursorBlink: true,
+    scrollback: 5000,
+    convertEol: false,
+    allowProposedApi: true,
+    theme: {
+      background: '#000000',
+      foreground: '#C8E6C9',
+      cursor: '#C8E6C9',
+      cursorAccent: '#000000',
+      selectionBackground: '#3E5F76'
+    }
+  });
+  var fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open(document.getElementById('terminal'));
+
+  // 流式 UTF-8 解码：PTY 输出按字节分块，中文可能跨块
+  var decoder = new TextDecoder('utf-8');
+  var encoder = new TextEncoder();
+
+  function b64bytes(b64) {
+    var bin = atob(b64), a = new Uint8Array(bin.length), i;
+    for (i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+    return a;
+  }
+  function bytes2b64(bytes) {
+    var bin = '', i;
+    for (i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+
+  window.PVM = {
+    ready: false,
+    feed: function (b64) {
+      try { term.write(decoder.decode(b64bytes(b64), { stream: true })); }
+      catch (e) { Android.onError('decode: ' + e); }
+    },
+    focus: function () { term.focus(); },
+    clear: function () { term.clear(); },
+    fit: function () {
+      try {
+        fit.fit();
+        Android.onResize(term.cols, term.rows);
+      } catch (e) { Android.onError('fit: ' + e); }
+    },
+    setFontSize: function (px) { term.options.fontSize = px; this.fit(); }
+  };
+
+  term.onData(function (data) {
+    Android.onData(bytes2b64(encoder.encode(data)));
+  });
+
+  window.addEventListener('resize', function () { window.PVM.fit(); });
+  setTimeout(function () {
+    window.PVM.ready = true;
+    window.PVM.fit();
+    Android.onReady();
+  }, 120);
+})();
+</script>
+</body>
+</html>

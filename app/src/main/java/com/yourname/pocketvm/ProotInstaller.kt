@@ -38,7 +38,7 @@ object ProotInstaller {
     /** 多镜像直链下载 + SHA-256 校验；返回校验通过的 tar.gz */
     fun download(ctx: Context, emit: (String) -> Unit): Result<File> = runCatching {
         val mgr = RootfsManager(ctx)
-        val dir = File(ctx.filesDir, "downloads").apply { mkdirs() }
+        val dir = File(StorageManager.resolve(ctx), "downloads").apply { mkdirs() }
         val final = File(dir, ProotSource.FILE)
         val part = File(dir, ProotSource.FILE + ".part")
 

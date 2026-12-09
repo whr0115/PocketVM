@@ -19,7 +19,8 @@ class RootfsDownloader(private val ctx: Context) {
 
     @Volatile var cancelled = false
 
-    private val dir: File = File(ctx.filesDir, "downloads").apply { mkdirs() }
+    // 放公共目录：卸载/换签名重装后不用重下 26 MiB
+    private val dir: File = File(StorageManager.resolve(ctx), "downloads").apply { mkdirs() }
     private val part get() = File(dir, RootfsSource.FILE + ".part")
     private val final get() = File(dir, RootfsSource.FILE)
 

@@ -11,13 +11,39 @@
 |---|---|---|
 | 把 **zip 文件本身**拖进 Android Studio / 打包器 | ❌ | 必须先**解压成目录**，IDE 认的是 `settings.gradle.kts`，不认 zip |
 | 解压后用 **Android Studio → Build → 生成 debug APK** | ✅ | 工程已补齐 gradle wrapper、`gradle.properties`、CMake；Sync 后可直接出 APK |
-| 装上 APK → 下载 rootfs → 跑 gcc | ✅ | 点「启动 Linux」自动拉 Ubuntu ARM64 rootfs（HTTPS 直链、断点续传、SHA-256 校验、解包） |
-| 完全离线（不联网）也能装环境 | ✅ 可选 | 跑 `bash tools/fetch-rootfs.sh` 把 rootfs 塞进 `assets/`，重新打包 APK（约 +27 MiB） |
-| 装 proot（含 loader） | ✅ | 点 **「下载 proot」** 自动拉 175 KB 直链整包并校验安装；或「导入 proot」选已下好的整包。**不需要电脑 / adb / root** |
+| 装上 APK → 一键跑起 Linux | ✅ | 点 **「启动 Linux」** 一个按钮：缺 proot 自动补、缺 rootfs 自动下、已有系统直接复用（见下面「全闭环」） |
+| 换签名 / 卸载重装后，系统和我写的代码还在 | ✅ | 数据全在 **`/sdcard/PocketVM/`**，卸载不删；且工程已配**固定签名**，以后覆盖安装不用卸载 |
+| 终端显示 ANSI 颜色、vim 全屏 | ✅ | 本地 `xterm.js`（离线 assets，不联网加载 CDN）；另有「文本模式」降级 |
+| 接 RVNC 看桌面 | ✅ | 「桌面 / VNC」→ 起 Xfce + TigerVNC，RVNC 连 `127.0.0.1:5901` |
 
 ⚠️ **手机上的 APK 编辑器 / MT 管理器 / 在线打包器不适用**：这是 Gradle 源码工程（Kotlin + C/JNI），不是拿来反编译改现有 APK 的素材。
 
-**装完 APK 只差两步**：① 点「启动 Linux」下 rootfs → ② 点「下载 proot」。两个都是直链、都会校验 SHA-256。
+**装完 APK 只差三步**：① 点「存储权限」开「所有文件访问权限」→ ② 点「启动 Linux」→ ③ 想开桌面的话点「桌面 / VNC」。
+
+> 🔴 **第一次装这版必须卸载旧版再装**：因为旧版是 debug.keystore 签的，新版换了固定签名，Android 不允许不同签名覆盖。装之前先把 `/sdcard/PocketVM/` 备份一下（如果之前已经生成过）；**从这版往后就再也不用卸载了**。
+
+## 🆕 这版解决的四个问题
+
+| 现象 | 根因 | 修法 |
+|---|---|---|
+| 终端全是 `[?2004l`、`[33m`、方块 | 第一版用 `TextView` 直接回显 PTY 字节，ANSI 转义没渲染；且 UTF-8 按 8KB 分块解码会切断中文 | 换成本地 `xterm.js`，原始字节进 JS 的 `TextDecoder(stream)`；保留 `AnsiFilter` 文本降级 |
+| 每次构建签名不同 → 只能卸载重装 → 写的东西全丢 | debug 构建各自生成 keystore，Android 拒绝不同签名覆盖安装 | 统一到仓库内 `keystore/pocketvm-release.jks`，`build.gradle.kts` 让 **debug 与 release 共用**同一签名；同时把数据迁出私有目录 |
+| 想要用户目录下的共享目录 | 原来用 `getExternalFilesDir()`，**卸载时一样被删** | 迁到公共 `/sdcard/PocketVM/`，`home/` 绑定成容器 `/root`，整个根绑定成 `/mnt/host` |
+| 想用 RVNC 连桌面 | 容器里没有 X server / VNC | `config/start-desktop.sh` 装 Xfce + TigerVNC，只监听 `127.0.0.1:5901`，App 内一键拉起 VNC 客户端 |
+
+**顺手修了一个更要命的**：官方 `ubuntu-base` 的 `/etc/resolv.conf` 是 **0 字节**、`sources.list` 指向国内基本不通的 `ports.ubuntu.com`、且**完全没有 CA 证书**。这就是你截图里 `apt` 反复 `Ign: ... ports.ubuntu.com` 的真正原因。现在安装时会自动写入国内 https 源、DNS、`ca-certificates.crt` 和 apt 超时配置，`apt update` 能真正跑通。
+
+### 全闭环（点一次「启动 Linux」发生什么）
+
+```
+检测 /sdcard/PocketVM 是否可写
+  ├─ 否 → 退回私有目录并提示点「存储权限」（功能不残废，只是不持久）
+  └─ 是 → 建 home/ shared/ config/ downloads/
+proot 在私有 files/bin，重装会丢 → 缺就自动下载 175 KB 整包并装好
+rootfs 的 STAMP 在公共 config/ → 已装就直接复用，不重下 26 MiB、不碰 home
+  没装 → 直链下载 → SHA-256 → 解包 → 补 apt 源/DNS/CA → 写 README.txt
+起 bash，xterm fit 一次让行列数与屏幕对齐
+```
 
 ### 从解压到出 APK（第一次约 10~20 分钟，需联网）
 
@@ -25,11 +51,11 @@
 2. **Android Studio（Ladybug 或更新）→ File → Open → 选 `PocketVM/` 目录**（不是选 zip）
 3. 装好 **JDK 17、NDK r28+、CMake 3.22.1**（SDK Manager 里勾）；首次 Sync 会自动下载 Gradle 8.7 + AGP 8.5.2 + Kotlin 2.0.0
 4. 菜单 **Build → Build App Bundle(s) / APK(s) → Build APK(s)**，产物在 `app/build/outputs/apk/debug/`
-5. `adb install` 到平板 → 点「启动 Linux」下 rootfs → 点「下载 proot」→ 跑 **2. 验收标准**
+5. 装到平板 → 点「存储权限」→ 点「启动 Linux」→ 跑 **2. 验收标准**
 
 也可以命令行：`./gradlew :app:assembleDebug`（Windows 用 `gradlew.bat`）。
 
-> ⚠️ **已装的旧版 APK 要重新构建一次**：旧版 `targetSdk 35` 在 Android 10+ 会被 SELinux 禁止执行私有目录里的 proot（W^X 限制），文件放进去也跑不起来。新版已把 `targetSdk` 锁到 28（Termux / ZeroTermux 同样做法），并新增「下载 proot / 导入 proot」按钮。签名不变、`versionCode` 不变，可直接覆盖安装。
+> ⚠️ **从旧版升级要卸载一次**（签名换了，见 4.7）。旧版 `targetSdk 35` 在 Android 10+ 还会被 SELinux 禁止执行私有目录里的 proot（W^X 限制），新版已锁到 28。卸载不会删 `/sdcard/PocketVM/`，重装后系统会自动复用。
 
 ## 0. 先说清楚一个事实
 
@@ -97,7 +123,7 @@ adb shell getconf PAGE_SIZE
 | `proot` + `loader` | 路径重写 / 免 root 容器 | 上游静态 aarch64 预编译整包，运行时从 4.2 的 HTTPS 直链下载，装到 `files/bin/` 与 `files/libexec/proot/` |
 | Ubuntu ARM64 rootfs | 标准 glibc 用户空间 | Ubuntu 官方 ubuntu-base，国内镜像 HTTPS 直链下载（见 4.1），SHA-256 校验后解压 |
 | bash / gcc / git / neovim | 你要跑的 Linux 程序 | 进 rootfs 后 `apt install` |
-| xterm.js（可选，第二版） | 终端 ANSI 渲染 | 前端库，放进 assets |
+| xterm.js 5.3.0 + fit addon | 终端 ANSI 渲染 | MIT，min 文件放 `assets/term/`，**离线加载** |
 
 App 本身（UI、会话调度、PTY、前台服务、Profile 管理、rootfs 生命周期）全部自己写。
 
@@ -107,36 +133,42 @@ App 本身（UI、会话调度、PTY、前台服务、Profile 管理、rootfs �
 
 在这台真机上：
 
-1. 点「下载并启动」→ 进度条跑完 → 自动解包 rootfs → 点「下载 proot」→ 状态变成 `proot ✓（含 loader）` → 出现 bash 提示符（断网重进能续传）
-2. 敲 `gcc --version`、`git --version`、`python3 --version` 有输出
-3. `vim` 能进全屏编辑（说明 PTY + `TIOCSWINSZ` + 信号都通了）
-4. 切到后台 10 分钟回来，会话还在（说明保活生效）
-5. 点「停止」→ 进程组被干净回收，不留孤儿进程
+1. 点「存储权限」开「所有文件访问权限」→ 状态栏出现 `共享目录 ✓ /sdcard/PocketVM`
+2. 点「启动 Linux」→ proot 与 rootfs 全自动就绪 → **bash 提示符正常、没有方块乱码**（断网重进能续传）
+3. `apt update` 能真正跑完（不再反复 `Ign: ports.ubuntu.com`）→ 装好 `build-essential git vim python3`
+4. `vim` 能进全屏编辑、中文不碎（说明 xterm.js + PTY + `TIOCSWINSZ` 都通了）
+5. 在 `/root` 里 `echo hi > a.txt` → 卸载 APK → 重装 → 点「启动 Linux」→ `cat /root/a.txt` 还在
+6. 点「桌面 / VNC」起服务 → RVNC 连 `127.0.0.1:5901` 看到 Xfce 桌面
+7. 切后台 10 分钟回来会话还在；点「停止」进程组被干净回收
 
 ## 3. 目录结构
 
 ```
 PocketVM/
+├── keystore/pocketvm-release.jks      # ★ 唯一固定签名（随私有仓库保存）
 ├── gradlew / gradlew.bat             # Gradle wrapper 脚本（已含 jar）
 ├── gradle/wrapper/                   # gradle-wrapper.properties → Gradle 8.7
 ├── gradle.properties / settings.gradle.kts / build.gradle.kts
-├── app/build.gradle.kts              # compileSdk 35 / targetSdk 28（W^X）、NDK/CMake
+├── app/build.gradle.kts              # compileSdk 35 / targetSdk 28、NDK r28、固定签名
 ├── app/src/main/cpp/pty_bridge.c      # 自研核心：PTY + fork + exec（NDK）
+├── app/src/main/assets/
+│   ├── term/                         # xterm.min.js / css / fit addon / index.html（离线）
+│   └── config/                       # sources.list、start-desktop.sh、cacert.pem
 ├── app/src/main/java/.../
-│   ├── PtyBridge.kt                   # JNI 封装，master fd 直接读写
+│   ├── PtyBridge.kt                   # JNI 封装 + 原始字节通道
+│   ├── TerminalRenderer.kt            # WebView + xterm.js 渲染 / AnsiFilter 文本降级
+│   ├── StorageManager.kt              # /sdcard/PocketVM 权限与目录骨架
 │   ├── EngineBackend.kt               # 引擎抽象（Linux / Windows 双 Profile 预留）
-│   ├── ProotLinuxBackend.kt           # 拼 proot 命令 + 环境变量注入
-│   ├── RootfsSource.kt                # rootfs 直链 / 镜像列表 / SHA-256
-│   ├── RootfsDownloader.kt            # 多镜像 fallback + Range 断点续传 + 校验
-│   ├── RootfsManager.kt               # SHA-256 / tar 解包（含权限位）/ assets 内置
-│   ├── ProotSource.kt                 # proot 三条直链 / SHA-256 / 包结构说明
-│   ├── ProotInstaller.kt              # 下载 + 校验 + 解包 + 装 proot/loader + SAF 导入
-│   ├── ProotImporter.kt               # 兼容旧调用的薄封装
-│   ├── SessionService.kt              # 前台服务：下载 → 解压 → 起会话
-│   └── MainActivity.kt                # 终端 UI + 下载进度条
-├── profiles/linux-dev.json            # Profile 环境变量清单（文档 + 后续配置源）
-├── tools/device-probe.sh              # adb 换机自检（系统/内核/页大小/虚拟化能力）
-└── tools/fetch-rootfs.sh              # 可选：把 rootfs 抓下来塞进 assets（离线内置）
+│   ├── ProotLinuxBackend.kt           # 拼 proot 命令 + 挂载 home/shared/host
+│   ├── RootfsSource.kt / RootfsDownloader.kt
+│   ├── RootfsManager.kt               # SHA-256 / tar 解包 / apt 源·DNS·CA 补丁
+│   ├── ProotSource.kt / ProotInstaller.kt / ProotImporter.kt
+│   ├── SessionService.kt              # 前台服务：全闭环初始化 + 会话生命周期
+│   └── MainActivity.kt                # 终端 UI / 存储权限 / 桌面·VNC 菜单
+├── profiles/linux-dev.json            # Profile 环境变量清单
+├── scripts/build-release.sh           # 一键构建发布
+├── tools/device-probe.sh              # adb 换机自检
+└── tools/fetch-rootfs.sh              # 可选：把 rootfs 塞进 assets（离线内置）
 ```
 
 ## 4. 跑起来
@@ -175,7 +207,7 @@ https://mirror.sjtu.edu.cn/ubuntu-cdimage/ubuntu-base/releases/22.04/release/SHA
 2. 依次试 SJTU → TUNA → 官方，任一可用即可
 3. 带 `Range` 断点续传（`.part` 落盘，中断后重进接着下）
 4. 下完算 SHA-256，不符就删残片换镜像
-5. 交给 `RootfsManager` 解包，保留 tar 里的 **可执行权限位**（否则 `/bin/bash` 跑不起来）
+5. 交给 `RootfsManager` 解包到 **`/sdcard/PocketVM/rootfs/ubuntu`**（见 4.8，卸载不删），保留 tar 里的 **可执行权限位**（否则 `/bin/bash` 跑不起来），并自动补齐 apt 源 / DNS / CA（见 4.11）
 
 **已拿真实镜像实测过解包器**（2026-12-08）：该 tar 共 **3497 个成员**，其中 3497 个 pax 扩展头、207 个软链接、673 个目录、2615 个普通文件、2 个硬链接、0 个 GNU 长名。自研解包器跳过 pax 头后读到的成员集合与标准 `tarfile` **完全一致**；镜像用了 usrmerge（`bin -> usr/bin`），`usr/bin/bash` 权限 `0755` 被正确保留，`usr/bin/perl5.34.0` 等硬链接的 tar 内路径也能正确复制。所以 `apt`、`dpkg`、`bash` 解出来就是可执行的。
 
@@ -315,6 +347,128 @@ Android 12 的 Phantom Process Killer 会 SIGKILL 后台子进程（`signal 9`�
    ```
 6. 长任务建议进 rootfs 后用 `tmux`，App 被杀也能 `tmux attach` 回现场
 
+### 4.7 固定签名（以后再也不用卸载重装）
+
+以前每次让不同工具构建，都用了各自的 `debug.keystore`。Android 拒绝**不同签名**覆盖安装，于是只能卸载 → `/data/data/com.yourname.pocketvm/` 整个被删 → rootfs 和写的代码全没。
+
+现在工程里**只有一套**签名（你的 `build-release.sh` 生成的那套，已随 v0.1.2/v0.1.3 提交）：
+
+| 文件 | 作用 |
+|---|---|
+| `keystore/pocketvm-release.jks` | 自签名证书，有效期到 2054 年，**在版本库里** |
+| `app/build.gradle.kts` | `signingConfigs.create("pocketvm")`，debug 与 release **都指向它** |
+| `.gitignore` | `*.jks` 全局排除，但对这一个文件开了 `!keystore/pocketvm-release.jks` 例外 |
+
+所以：
+
+- 不管用 Android Studio、`./gradlew :app:assembleDebug` 还是 `scripts/build-release.sh`，**任何机器 clone 下来签名都完全一致**
+- `adb install -r` / 直接点 APK 覆盖安装即可，**数据不丢**
+- SHA-256 证书指纹：`74:86:56:D2:5F:81:E3:87:FF:B0:C7:A5:CD:38:9C:41:27:C0:56:9F:D6:87:3F:C4:8E:57:0A:5D:55:36:3D:7C`
+
+🔴 密钥和口令是随**私有仓库**保存的（当前 `whr0115/PocketVM` 是 private）。**仓库若要转公开，必须先删掉这个 jks、换一把新密钥**——届时签名变了，只能卸载重装一次。除此之外不用再备份：clone 即还原。
+
+> 收尾时把另一套本地临时密钥（`release.jks` + `keystore.properties`）删掉了，避免两套并存反而造成签名不一致。
+
+> 从旧版（debug 签名）升到这版**必须卸载一次**，因为签名换了。之后就不用了。
+>
+> 旧版的数据在私有目录 `files/rootfs/ubuntu/root`，卸载会删。如果里面已经有写好的东西，趁旧版还是 debug 包（可 `run-as`）先备份：
+> ```bash
+> adb shell "run-as com.yourname.pocketvm tar -czf /sdcard/pocketvm-old-home.tar.gz -C files/rootfs/ubuntu/root ."
+> ```
+> 装好新版后，把包里的内容解压到 `/sdcard/PocketVM/home/` 即可（新版把它绑定成 `/root`）。以后就不用再做这一步了。
+
+### 4.8 用户目录下的共享目录（卸载不丢）
+
+⚠️ 注意 `getExternalFilesDir()` 属于「应用外部私有目录」，**卸载时一样会被删**，不能用。要用公共目录。
+
+首次点「**存储权限**」→ 打开「所有文件访问权限」（Android 11+ 的 `MANAGE_EXTERNAL_STORAGE`）。不授权也能跑，但会退回私有目录，卸载就丢。
+
+```
+/storage/emulated/0/PocketVM/
+├── rootfs/ubuntu/     系统本体（重装直接复用，不用重下 26 MiB）
+├── home/              ★ 绑定成容器里的 /root —— 你写的代码、.bashrc、git 仓库都在这
+├── shared/            ★ 手机 ↔ 容器互传，绑定 /mnt/shared
+├── config/
+│   ├── sources.list        apt 源，手机上直接改，点「重装 rootfs」生效
+│   ├── start-desktop.sh    VNC 桌面脚本，可直接改
+│   ├── README.txt          目录说明
+│   └── ROOTFS_STAMP        当前系统版本记录（重装后靠它认出「已装过」）
+└── downloads/         rootfs / proot 安装包缓存（重装不用重下）
+```
+
+容器内对应挂载：
+
+| 容器路径 | 实际位置 |
+|---|---|
+| `/root` | `home/` |
+| `/mnt/shared` | `shared/` |
+| `/mnt/host` | **整个 PocketVM 根目录**（能直接访问 config、downloads） |
+| `/dev/shm`、`/run/user/0` | App 私有 tmp（X11 / Xfce 需要可写） |
+
+**唯一例外**：`proot` 与 `loader` 仍在 App 私有 `files/bin`、`files/libexec/`。因为 `/sdcard` 通常是 `noexec` 挂载，放过去 `exec` 会 `Permission denied`。它们一共才 200 KB，重装后「启动 Linux」会自动重新下载补上。
+
+「**重装 rootfs**」只替换系统本体，**不会动 `home/`**。确认框里也写明了。
+
+### 4.9 终端渲染（乱码 → xterm.js）
+
+截图里的 `[?2004l`（bracketed paste）、`[33m`（黄色）、`[0m`（重置）、方块（ESC 0x1B 显示成豆腐）都是 **ANSI 转义序列**没被渲染；另外 UTF-8 按 8KB 分块解码会切断中文。
+
+现在：
+
+- `PTY` 读线程同时投递**原始字节**通道，不再提前转 String
+- `app/src/main/assets/term/` 放了本地 `xterm.min.js` / CSS / fit addon（**离线，不依赖 CDN**）
+- JS 侧用 `TextDecoder('utf-8', {stream:true})` 流式解码，中文不碎
+- 颜色、光标、`vim` 全屏、`htop`、`apt` 进度条都正常
+- 会话启动后自动 `fit()` 一次，让 PTY 行列数与屏幕对齐（横竖屏切换也会重算）
+- 输入直接点终端用软键盘（`term.onData` → 写回 PTY）；底部还留了备用输入行
+- 「**文本模式**」按钮可切到纯文本降级（`AnsiFilter` 过滤 ANSI、处理 `\r` 覆盖），万一 WebView 异常也不会一屏方块
+
+### 4.10 RVNC 桌面
+
+点「**桌面 / VNC**」→ 弹菜单：
+
+1. **启动 VNC 桌面服务**：在会话里执行 `bash /mnt/host/config/start-desktop.sh`
+   - 首次自动 `apt update` + 装 `xfce4 tigervnc-standalone-server dbus-x11 fonts-noto-cjk …`（约 300 MB，耐心等）
+   - 之后秒起，会打印 `桌面已启动`
+2. **打开 RVNC / VNC 客户端**：先试 `vnc://127.0.0.1:5901`，再按包名找 RealVNC Viewer / bVNC，都没有就显示连接参数让你手填
+3. **查看连接参数**
+4. **停止桌面 :1**
+
+连接信息：
+
+```
+地址：127.0.0.1:5901
+密码：无（只监听 127.0.0.1，局域网扫不到）
+桌面：Xfce，默认 1280x720
+```
+
+轻量模式：改 `start-desktop.sh` 里的 `DESKTOP=minimal`（openbox + tint2，省内存）；分辨率改 `GEOM`。脚本就在 `/sdcard/PocketVM/config/` 里，**用手机文件管理器就能改，改完直接执行，不用重新打包 APK**。
+
+> 为什么能连：PRoot 不隔离网络命名空间，容器里 VNC 监听的 `127.0.0.1` 就是本机的 `127.0.0.1`，同一台设备上的 VNC 客户端可直接连。
+
+### 4.11 apt 能通的三块补丁（重要）
+
+官方 `ubuntu-base-22.04` 镜像实测：
+
+| 项 | 原始状态 | 后果 |
+|---|---|---|
+| `/etc/apt/sources.list` | 指向 `http://ports.ubuntu.com/ubuntu-ports` | 国内反复 `Ign:` 重试 |
+| `/etc/resolv.conf` | **0 字节** | PRoot 不继承 Android DNS，域名全解析不了 |
+| `/etc/ssl/certs/` | **不存在**（没有 ca-certificates 包） | 换 https 源会全部证书校验失败 |
+
+安装 rootfs 时自动写入：
+
+- 清华 TUNA `ubuntu-ports` https 源（备用 USTC，注释在 `config/sources.list` 里）
+- `nameserver 223.5.5.5 / 119.29.29.29 / 8.8.8.8`
+- 118 张根的 `ca-certificates.crt`（放进 assets，离线自带）
+- `99pocketvm`：`Acquire::Retries=2`、超时 25s、不校验 Valid-Until
+
+所以现在 `apt update` 是能真正跑完的。装工具链：
+
+```bash
+apt update && apt install -y build-essential git vim neovim python3 cmake tmux
+```
+
 ## 5. 后续接 Windows 的预留点
 
 `EngineBackend` 是抽象接口。第二版加 `WineBackend` 实现同一个接口即可，共用 rootfs、PTY、前台服务、UI，只换：
@@ -330,11 +484,10 @@ Android 12 的 Phantom Process Killer 会 SIGKILL 后台子进程（`signal 9`�
 
 ## 6. 刻意留白（由你补）
 
-- 真正的 ANSI 终端渲染（第一版用 TextView 回显，能跑 vim 但体验粗糙）→ 换 WebView + xterm.js + 本地 WebSocket
 - 多会话句柄表（现在单会话）
-- 首次进入自动执行 `apt install`（现在要手敲一次，配置在 `profiles/linux-dev.json` 的 `first_run_apt`）
-- 把 proot 下载并进首启流程（现在要单独点一下「下载 proot」）
+- 首次进入自动执行 `apt install`（现在要手敲一次）
 - 镜像失效时的自动探测与用户自定义 URL 输入
+- VNC 的密码认证 / 局域网访问（现在刻意只监听 127.0.0.1 + 免密）
 - 上架 Play 时改用 `jniLibs/libproot.so` + `nativeLibraryDir`，把 targetSdk 提回 34+
-- Profile 的 JSON 解析与卡片式切换 UI
+- Profile 的 JSON 解析与卡片式切换 UI（Windows 侧接入时）
 - AVF 后端能力探测（换到新旗舰时才用得上）

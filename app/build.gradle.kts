@@ -25,8 +25,10 @@ android {
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
-    // 固定签名：debug/release 统一使用仓库内 keystore，保证任何机器、任何一次构建签名一致。
-    // 这是自用/侧载项目，密钥与口令随私有仓库保存；如需上架商店请改用独立密钥并妥善保管。
+    // ★ 单一固定签名：debug / release 共用仓库内 keystore/pocketvm-release.jks。
+    //   任何机器、任何构建方式（Android Studio / gradlew / scripts/build-release.sh）
+    //   产出的 APK 签名都一致，可以直接覆盖安装，不用卸载、不丢 /sdcard/PocketVM。
+    //   这是自用/侧载项目，密钥与口令随私有仓库保存；如需上架商店请改用独立密钥。
     signingConfigs {
         create("pocketvm") {
             storeFile = rootProject.file("keystore/pocketvm-release.jks")
@@ -39,9 +41,11 @@ android {
     buildTypes {
         getByName("debug") {
             signingConfig = signingConfigs.getByName("pocketvm")
+            isMinifyEnabled = false
         }
         getByName("release") {
             signingConfig = signingConfigs.getByName("pocketvm")
+            isMinifyEnabled = false
         }
     }
 

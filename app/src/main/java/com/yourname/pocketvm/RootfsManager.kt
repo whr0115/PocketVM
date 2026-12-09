@@ -9,8 +9,11 @@ import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 
 /**
- * rootfs 生命周期：校验 SHA-256 → 解 tar.gz → 落到 files/rootfs/ubuntu。
+ * rootfs 生命周期：校验 SHA-256 → 解 tar.gz → 落到 /sdcard/PocketVM/rootfs/ubuntu。
  * 不引第三方库，自带一个够用的 ustar 解包器（普通文件 / 目录 / 软链接 / 硬链接 / GNU 长名 / 权限位）。
+ *
+ * ★ 持久化：rootfs 与用户 home 都在公共目录，卸载 / 换签名重装直接复用，不重下、不丢代码。
+ *   例外是 proot/loader（/sdcard 通常 noexec），仍放 App 私有 files/bin，重装后重下一次即可。
  *
  * 两种来源：
  *  - 默认：RootfsDownloader 从镜像站直链下载（推荐，APK 小、可升级、支持断点续传）
@@ -18,9 +21,10 @@ import java.util.zip.GZIPInputStream
  */
 class RootfsManager(private val ctx: Context) {
 
-    val rootfsDir = File(ctx.filesDir, "rootfs/ubuntu")
+    // 动态解析：用户中途授予「所有文件访问权限」后立刻切到公共目录
+    val rootfsDir get() = File(StorageManager.resolve(ctx), "rootfs/ubuntu")
     val binDir = File(ctx.filesDir, "bin")
-    private val stamp get() = File(ctx.filesDir, "rootfs/STAMP")
+    private val stamp get() = File(StorageManager.resolve(ctx), "config/ROOTFS_STAMP")
 
     // ubuntu-base 用 usrmerge：bin 是到 usr/bin 的软链接，两种写法都要认
     fun isInstalled(): Boolean =
@@ -82,7 +86,10 @@ class RootfsManager(private val ctx: Context) {
     }
 
     private fun unpack(tarGz: File, digest: String, origin: String) {
-        // 解到临时目录，成功后再替换，避免中途失败把现有环境搞坏
+        val storage = StorageManager.ensureLayout(ctx)
+        val target = File(storage, "rootfs/ubuntu")
+
+        // 解到私有临时目录（比 /sdcard 快得多），成功后再搬到公共目录
         val staging = File(ctx.filesDir, "rootfs/.staging")
         if (staging.exists()) staging.deleteRecursively()
         staging.mkdirs()
@@ -90,22 +97,95 @@ class RootfsManager(private val ctx: Context) {
 
         GZIPInputStream(tarGz.inputStream()).use { gz -> untar(gz, staging) }
 
-        // proot 需要这些挂载点存在；ubuntu-base 的 /dev 为空目录，补齐
-        listOf("dev", "proc", "sys", "tmp", "mnt/shared").forEach {
+        // proot 的挂载点；ubuntu-base 的 /dev 为空目录，必须补齐
+        listOf("dev", "proc", "sys", "tmp", "mnt/shared", "mnt/host", "root").forEach {
             File(staging, it).mkdirs()
         }
         File(staging, "tmp").setWritable(true, false)
 
-        if (rootfsDir.exists()) rootfsDir.deleteRecursively()
-        if (!staging.renameTo(rootfsDir)) {
-            staging.copyRecursively(rootfsDir, overwrite = true)
+        // ★ 官方 ubuntu-base 三样都没有：apt 源指向国内不通的 ports.ubuntu.com、
+        //   /etc/resolv.conf 是空文件、/etc/ssl/certs 不存在（https 源会全挂）。
+        //   装完就补齐，并且放到公共 config/ 让用户能直接在手机上改。
+        prepareRuntimeConfig(staging, storage)
+
+        if (target.exists()) target.deleteRecursively()
+        target.parentFile?.mkdirs()
+        if (!staging.renameTo(target)) {
+            staging.copyRecursively(target, overwrite = true)
             staging.deleteRecursively()
         }
 
         // App 私有目录里的 native 二进制需要可执行位
         binDir.listFiles()?.forEach { it.setExecutable(true, false) }
 
-        stamp.writeText("${RootfsSource.DISTRO_LABEL}\nsha256=$digest\norigin=$origin\nts=${System.currentTimeMillis()}")
+        stamp.parentFile?.mkdirs()
+        stamp.writeText(
+            "${RootfsSource.DISTRO_LABEL}\nsha256=$digest\norigin=$origin\n" +
+            "storage=${storage.absolutePath}\nts=${System.currentTimeMillis()}"
+        )
+    }
+
+    /** 补齐容器运行所需的配置，并把可改的部分暴露到 /sdcard/PocketVM/config/ */
+    private fun prepareRuntimeConfig(staging: File, storage: File) {
+        val config = File(storage, "config").apply { mkdirs() }
+
+        // ① apt 源：用户改过的优先，没改过就写默认国内源
+        val userSources = File(config, "sources.list")
+        if (!userSources.exists()) copyAsset("config/sources.list", userSources)
+        File(staging, "etc/apt").mkdirs()
+        File(staging, "etc/apt/sources.list").writeText(userSources.readText())
+
+        // apt 在网络抖动时少卡一点
+        File(staging, "etc/apt/apt.conf.d").mkdirs()
+        File(staging, "etc/apt/apt.conf.d/99pocketvm").writeText(
+            "Acquire::Retries \"2\";\n" +
+            "Acquire::http::Timeout \"25\";\n" +
+            "Acquire::https::Timeout \"25\";\n" +
+            "Acquire::Check-Valid-Until \"false\";\n"
+        )
+
+        // ② DNS：proot 不继承 Android 的 DNS，空 resolv.conf 会让 apt 一直 Ign
+        File(staging, "etc/resolv.conf").writeText(
+            "nameserver 223.5.5.5\nnameserver 119.29.29.29\nnameserver 8.8.8.8\n"
+        )
+
+        // ③ CA 证书：ubuntu-base 不带 ca-certificates，https 源必须补
+        val certs = File(staging, "etc/ssl/certs").apply { mkdirs() }
+        val ca = File(certs, "ca-certificates.crt")
+        if (!ca.exists()) copyAsset("config/cacert.pem", ca)
+
+        // ④ 用户家目录：把 rootfs 自带的 /root 配置迁到公共 home，之后绑定成 /root
+        //    重装 rootfs 时 home 不动，写的代码、.bashrc、git 仓库全部保留
+        val home = File(storage, "home").apply { mkdirs() }
+        val rootInRootfs = File(staging, "root")
+        if (home.listFiles().isNullOrEmpty() && rootInRootfs.isDirectory) {
+            runCatching { rootInRootfs.copyRecursively(home, overwrite = true) }
+        }
+        rootInRootfs.mkdirs()   // 留作挂载点
+
+        // ⑤ 桌面启动脚本（RVNC 用），用户可在手机上直接编辑
+        val desktop = File(config, "start-desktop.sh")
+        if (!desktop.exists()) copyAsset("config/start-desktop.sh", desktop)
+
+        File(config, "README.txt").writeText(
+            "PocketVM 用户配置目录（卸载 App 不会删）\n" +
+            "------------------------------------------\n" +
+            "sources.list      apt 源，改完点「重装 rootfs」生效\n" +
+            "start-desktop.sh  VNC 桌面启动脚本，改完直接执行即可\n" +
+            "ROOTFS_STAMP      当前系统版本记录\n" +
+            "\n同级目录：\n" +
+            "home/      容器里的 /root，写的代码放这里，重装不丢\n" +
+            "shared/    手机 ↔ 容器互传\n" +
+            "downloads/ 安装包缓存\n" +
+            "rootfs/    系统本体\n"
+        )
+    }
+
+    private fun copyAsset(name: String, dest: File) {
+        dest.parentFile?.mkdirs()
+        ctx.assets.open(name).use { input ->
+            FileOutputStream(dest).use { out -> input.copyTo(out, 64 * 1024) }
+        }
     }
 
     /* ---------------- 极简 ustar ---------------- */

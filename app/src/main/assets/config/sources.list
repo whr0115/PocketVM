@@ -1,0 +1,12 @@
+# Ubuntu 22.04 (jammy) ARM64 —— 国内直连，替代官方 ports.ubuntu.com
+# 主源：清华 TUNA ubuntu-ports（实测 https 可读）
+deb https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports/ jammy main restricted universe multiverse
+deb https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports/ jammy-updates main restricted universe multiverse
+deb https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports/ jammy-backports main restricted universe multiverse
+deb https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports/ jammy-security main restricted universe multiverse
+
+# 备用（把上面注释掉、解开下面即可）：中科大 USTC
+# deb https://mirrors.ustc.edu.cn/ubuntu-ports/ jammy main restricted universe multiverse
+# deb https://mirrors.ustc.edu.cn/ubuntu-ports/ jammy-updates main restricted universe multiverse
+# deb https://mirrors.ustc.edu.cn/ubuntu-ports/ jammy-backports main restricted universe multiverse
+# deb https://mirrors.ustc.edu.cn/ubuntu-ports/ jammy-security main restricted universe multiverse

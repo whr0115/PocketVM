@@ -22,3 +22,7 @@ dist/
 
 # 可选内置 rootfs：本地放 assets 供打包用，但不进版本库（约 27 MiB）
 app/src/main/assets/rootfs.tar.gz
+
+# 固定签名只有一套：keystore/pocketvm-release.jks（上面 ! 例外）。
+# 它随私有仓库保存，clone 下来构建即用同一签名，换机器也不会变。
+# 仓库若要转公开，先删掉这个密钥并换新密钥（届时必须卸载重装一次）。

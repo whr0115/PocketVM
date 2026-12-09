@@ -6,6 +6,11 @@ import java.io.File
 /**
  * 第一版引擎：PRoot 容器。
  * 同架构 ARM64，不翻译指令，只做路径重写（ptrace），免 root。
+ *
+ * 挂载约定（都在 /sdcard/PocketVM/，卸载不丢）：
+ *   home/   → /root           用户代码、.bashrc、git 仓库
+ *   shared/ → /mnt/shared     手机 ↔ 容器互传
+ *   整个根 → /mnt/host        容器里能直接访问 config/、downloads/、shared/
  */
 class ProotLinuxBackend(private val ctx: Context) : EngineBackend {
 
@@ -16,24 +21,30 @@ class ProotLinuxBackend(private val ctx: Context) : EngineBackend {
     private val files: File get() = ctx.filesDir
     private val prootBin get() = File(files, "bin/proot")
     private val prootLoader get() = File(files, "libexec/proot/loader")
-    private val rootfs get() = File(files, "rootfs/ubuntu")
-    private val shared get() = File(ctx.getExternalFilesDir(null), "shared")
+    private val storage: File get() = StorageManager.resolve(ctx)
+    private val rootfs get() = File(storage, "rootfs/ubuntu")
+    private val home get() = File(storage, "home")
+    private val shared get() = File(storage, "shared")
+    private val hostTmp get() = File(files, "tmp")
 
     override fun buildLaunch(): LaunchSpec {
         require(prootBin.canExecute()) {
             if (prootBin.exists())
                 "proot 存在但不可执行：${prootBin.absolutePath}（点「下载 proot」重装一次即可修复权限）"
             else
-                "缺少 proot：点上方「下载 proot」自动装（175 KB 直链），或「导入 proot」选已下好的整包（见 README 4.2）"
+                "缺少 proot：点「下载 proot」自动装（175 KB 直链）。注意 /sdcard 不能执行，proot 必须留在私有目录，重装后重下一次即可"
         }
         require(prootLoader.exists()) {
-            "缺少 ${prootLoader.absolutePath}：proot 需要配套的 loader。请点「下载 proot」重装整包，不要只导入单个二进制"
+            "缺少 ${prootLoader.absolutePath}：proot 需要配套的 loader。请点「下载 proot」重装整包"
         }
         require(File(rootfs, "bin/bash").exists() || File(rootfs, "usr/bin/bash").exists()) {
-            "rootfs 未安装：${rootfs.absolutePath}（点「下载并启动」自动装，见 README 4.1）"
+            "rootfs 未安装：${rootfs.absolutePath}（点「下载并启动」，若公共目录已有系统会自动复用）"
         }
-        shared.mkdirs()
-        File(files, "tmp").mkdirs()
+
+        listOf(home, shared, hostTmp, File(hostTmp, "shm"), File(hostTmp, "runtime-root")).forEach {
+            it.mkdirs()
+        }
+        File(hostTmp, "runtime-root").setWritable(true, false)
 
         val argv = buildList {
             add(prootBin.absolutePath)
@@ -42,8 +53,14 @@ class ProotLinuxBackend(private val ctx: Context) : EngineBackend {
             add("-b"); add("/dev")
             add("-b"); add("/proc")
             add("-b"); add("/sys")
+            // X11 / Xfce / VNC 需要可写的 shm 与 runtime 目录
+            add("-b"); add("${File(hostTmp, "shm").absolutePath}:/dev/shm")
+            add("-b"); add("${File(hostTmp, "runtime-root").absolutePath}:/run/user/0")
+            // ★ 持久化与共享
+            add("-b"); add("${home.absolutePath}:/root")
             add("-b"); add("${shared.absolutePath}:/mnt/shared")
-            add("-w"); add("/root")
+            add("-b"); add("${storage.absolutePath}:/mnt/host")
+            add("-w"); add("/root")   // 一进来就在自己的家目录
             add("-0")                 // 容器内映射为 uid 0，apt 才能装包
             add("--link2symlink")     // 规避 Android 文件系统硬链接限制
             addAll(profile.entry)
@@ -51,16 +68,21 @@ class ProotLinuxBackend(private val ctx: Context) : EngineBackend {
 
         // 宿主环境一律不继承：以后加 Wine Profile 时，
         // Box64 / Vulkan ICD / WINEPREFIX 只在该 Profile 的 env 里出现，不会污染 ARM64 原生工具链。
-        val env = buildList {
-            profile.env.forEach { (k, v) -> add("$k=$v") }
-            add("PROOT_TMP_DIR=${File(files, "tmp").absolutePath}")   // Android 没有 /tmp
-            add("PROOT_LOADER=${prootLoader.absolutePath}")             // 显式指定，不靠相对路径猜
+        val merged = LinkedHashMap<String, String>().apply {
+            putAll(profile.env)                 // 先放 Profile，下面这些键覆盖它
+            put("HOME", "/root")
+            put("LANG", "C.UTF-8")
+            put("TMPDIR", "/tmp")
+            put("DISPLAY", ":1")               // start-desktop.sh 默认起在 :1
+            put("XDG_RUNTIME_DIR", "/run/user/0")
+            put("PROOT_TMP_DIR", hostTmp.absolutePath)   // Android 没有 /tmp
+            put("PROOT_LOADER", prootLoader.absolutePath) // 显式指定，不靠相对路径猜
             File(prootLoader.parentFile, "loader32").takeIf { it.exists() }?.let {
-                add("PROOT_LOADER_32=${it.absolutePath}")
+                put("PROOT_LOADER_32", it.absolutePath)
             }
-            add("LD_LIBRARY_PATH=")   // 明确清空，别把宿主 Bionic 库带进 glibc 环境
-                                          // （这个 proot 只依赖 /system/lib64 的 libc/libdl，不受影响）
-        }.toTypedArray()
+            put("LD_LIBRARY_PATH", "")         // 清掉宿主 Bionic 库，别带进 glibc 环境
+        }
+        val env = merged.map { (k, v) -> "$k=$v" }.toTypedArray()
 
         return LaunchSpec(argv, env, rows = 24, cols = 80)
     }
