@@ -14,7 +14,7 @@
 | 装上 APK → 一键跑起 Linux | ✅ | 点 **「启动 Linux」** 一个按钮：缺 proot 自动补、缺 rootfs 自动下、已有系统直接复用（见下面「全闭环」） |
 | 换签名 / 卸载重装后，系统和我写的代码还在 | ✅ | 数据全在 **`/sdcard/PocketVM/`**，卸载不删；且工程已配**固定签名**，以后覆盖安装不用卸载 |
 | 终端显示 ANSI 颜色、vim 全屏 | ✅ | 本地 `xterm.js`（离线 assets，不联网加载 CDN）；另有「文本模式」降级 |
-| 接 RVNC 看桌面 | ✅ | 「桌面 / VNC」→ 起 Xfce + TigerVNC，RVNC 连 `127.0.0.1:5901` |
+| 看图形桌面 | ✅ | 「桌面 / VNC」→ 起 Xfce + TigerVNC，App **只给地址** `127.0.0.1:5901`，用自己的 VNC 客户端连 |
 
 ⚠️ **手机上的 APK 编辑器 / MT 管理器 / 在线打包器不适用**：这是 Gradle 源码工程（Kotlin + C/JNI），不是拿来反编译改现有 APK 的素材。
 
@@ -29,7 +29,7 @@
 | 终端全是 `[?2004l`、`[33m`、方块 | 第一版用 `TextView` 直接回显 PTY 字节，ANSI 转义没渲染；且 UTF-8 按 8KB 分块解码会切断中文 | 换成本地 `xterm.js`，原始字节进 JS 的 `TextDecoder(stream)`；保留 `AnsiFilter` 文本降级 |
 | 每次构建签名不同 → 只能卸载重装 → 写的东西全丢 | debug 构建各自生成 keystore，Android 拒绝不同签名覆盖安装 | 统一到私有 `signature-key` 仓库的 `pocketVM.jks`（构建时下载到 `keystore/pocketvm-release.jks`），`build.gradle.kts` 让 **debug 与 release 共用**同一签名；同时把数据迁出私有目录 |
 | 想要用户目录下的共享目录 | 原来用 `getExternalFilesDir()`，**卸载时一样被删** | 迁到公共 `/sdcard/PocketVM/`，`home/` 绑定成容器 `/root`，整个根绑定成 `/mnt/host` |
-| 想用 RVNC 连桌面 | 容器里没有 X server / VNC | `config/start-desktop.sh` 装 Xfce + TigerVNC，只监听 `127.0.0.1:5901`，App 内一键拉起 VNC 客户端 |
+| 想看图形桌面 | 容器里没有 X server / VNC | `config/start-desktop.sh` 装 Xfce + TigerVNC，只监听 `127.0.0.1:5901`；App 只展示/复制地址，不绑定任何客户端 |
 
 **顺手修了一个更要命的**：官方 `ubuntu-base` 的 `/etc/resolv.conf` 是 **0 字节**、`sources.list` 指向国内基本不通的 `ports.ubuntu.com`、且**完全没有 CA 证书**。这就是你截图里 `apt` 反复 `Ign: ... ports.ubuntu.com` 的真正原因。现在安装时会自动写入国内 https 源、DNS、`ca-certificates.crt` 和 apt 超时配置，`apt update` 能真正跑通。
 
@@ -138,7 +138,7 @@ App 本身（UI、会话调度、PTY、前台服务、Profile 管理、rootfs �
 3. `apt update` 能真正跑完（不再反复 `Ign: ports.ubuntu.com`）→ 装好 `build-essential git vim python3`
 4. `vim` 能进全屏编辑、中文不碎（说明 xterm.js + PTY + `TIOCSWINSZ` 都通了）
 5. 在 `/root` 里 `echo hi > a.txt` → 卸载 APK → 重装 → 点「启动 Linux」→ `cat /root/a.txt` 还在
-6. 点「桌面 / VNC」起服务 → RVNC 连 `127.0.0.1:5901` 看到 Xfce 桌面；没装 RVNC 时会跳下载页
+6. 点「桌面 / VNC → 启动 VNC 桌面」起服务 → 点「VNC 连接地址」看到 `127.0.0.1:5901` 并能复制 → 用自己的 VNC 客户端填这个地址连上 Xfce；全程不出现任何应用商店/下载页跳转
 7. 切后台 10 分钟回来会话还在；点「停止」进程组被干净回收
 8. ☰ 打开侧栏 → 点「文件管理」→ 能进 `home/`、能预览 `config/start-desktop.sh`
 9. 清掉 App 数据后首次点「启动 Linux」→ 先弹系统源测速窗（显示延迟 / MB/s、不可用源标 ✗）→ 再弹 proot 源窗 → 选完才开始下载；开代理的人选官方主站也能保存
@@ -165,7 +165,7 @@ PocketVM/
 │   ├── DownloadPrefs.kt               # MirrorCatalog / MirrorBench / 用户选源持久化
 │   ├── MirrorPicker.kt                # 下载前测速弹窗（含官方主站）
 │   ├── FileBrowser.kt                 # 右侧文件管理（含快捷跳转与文本预览）
-│   ├── VncClientHelper.kt             # RVNC 检测 + 未安装跳下载页
+│   ├── VncClientHelper.kt             # 只展示/复制 VNC 地址 + 可选自定义客户端包名（默认空）
 │   ├── ExtraKeyBar.kt                 # 多功能键盘（ESC/TAB/Ctrl/Alt/方向键/F1-F6）
 │   ├── EngineBackend.kt               # 引擎抽象（Linux / Windows 双 Profile 预留）
 │   ├── ProotLinuxBackend.kt           # 拼 proot 命令 + 挂载 home/shared/host
@@ -433,24 +433,30 @@ Android 12 的 Phantom Process Killer 会 SIGKILL 后台子进程（`signal 9`�
 - 输入直接点终端用软键盘（`term.onData` → 写回 PTY）；底部还留了备用输入行
 - 「**文本模式**」按钮可切到纯文本降级（`AnsiFilter` 过滤 ANSI、处理 `\r` 覆盖），万一 WebView 异常也不会一屏方块
 
-### 4.10 RVNC 桌面
+### 4.10 VNC 桌面（只给地址，不绑定客户端）
 
-点「**桌面 / VNC**」→ 弹菜单：
+侧栏「桌面 / VNC」只有三项：
 
-1. **启动 VNC 桌面服务**：在会话里执行 `bash /mnt/host/config/start-desktop.sh`
+1. **启动 VNC 桌面** — 在会话里执行 `bash /mnt/host/config/start-desktop.sh`
    - 首次自动 `apt update` + 装 `xfce4 tigervnc-standalone-server dbus-x11 fonts-noto-cjk …`（约 300 MB，耐心等）
    - 之后秒起，会打印 `桌面已启动`
-2. **打开 RVNC / VNC 客户端**：先试 `vnc://127.0.0.1:5901`，再按包名找 RealVNC Viewer / bVNC，都没有就显示连接参数让你手填
-3. **查看连接参数**
-4. **停止桌面 :1**
+2. **VNC 连接地址** — 弹窗显示地址，可一键复制
+3. **停止桌面 :1** — `vncserver -kill :1`
 
 连接信息：
 
 ```
 地址：127.0.0.1:5901
+URL ：vnc://127.0.0.1:5901
 密码：无（只监听 127.0.0.1，局域网扫不到）
-桌面：Xfce，默认 1280x720
+桌面：Xfce，默认 1280x720，RFB 3.8
 ```
+
+**为什么不做客户端检测**：用户可能自己写 VNC 客户端，包名还没定。所以 App **不检测 RVNC / bVNC、不跳应用商店或官网、不推荐任何具体 App**，代码里没有写死任何 VNC 客户端包名。侧栏地址弹窗只有「复制地址」和「关闭」。
+
+弹窗里另有一个**完全可选**的「设置客户端包名」：默认空，不填就什么都不做；哪天自己的客户端包名定了一填进去，且手机上装了，弹窗才多出「打开我的客户端」按钮。不填也不影响拿地址去连。
+
+用自己的客户端时，只要能连 `127.0.0.1:5901`、支持无密码 RFB 即可；脚本在 `/sdcard/PocketVM/config/start-desktop.sh`，端口、分辨率、桌面环境都可以直接改。
 
 轻量模式：改 `start-desktop.sh` 里的 `DESKTOP=minimal`（openbox + tint2，省内存）；分辨率改 `GEOM`。脚本就在 `/sdcard/PocketVM/config/` 里，**用手机文件管理器就能改，改完直接执行，不用重新打包 APK**。
 
@@ -509,16 +515,11 @@ apt update && apt install -y build-essential git vim neovim python3 cmake tmux
 
 > 2026-12-09 实测：腾讯云镜像完整可用（SHA-256 一致）；SJTU 偶发返回 HTML；TUNA / USTC / 官方 cdimage 的这条路径对脚本 403。所以默认推荐腾讯云，有代理的用户可以选官方主站。
 
-#### RVNC：没装就跳下载页
+#### VNC：只给地址
 
-「连接 RVNC」会先查 `com.realvnc.viewer.android`：
+侧栏「VNC 连接地址」弹窗只做两件事：**显示 `127.0.0.1:5901`** 和 **一键复制**。不检测 `com.realvnc.viewer.android`、不找 bVNC、不跳 `market://` / Play / 官网，代码里没有任何写死的 VNC 客户端包名 —— 因为客户端由用户自己决定，包名现在还没定。
 
-- **已装** → 直接拉起，并弹 `127.0.0.1:5901 / 无密码`
-- **没装** → 弹「未检测到 RVNC」，点「去下载 RealVNC Viewer」依次尝试
-  `market://details?id=…` → `play.google.com/store/apps/details?id=…` → `realvnc.com/en/connect/download/viewer/`，
-  都打不开就把三个地址复制到剪贴板；另给「备用客户端 bVNC」「复制地址」「查看连接参数」
-
-不再像旧版那样静默退回别的客户端，让人不知道该装什么。
+弹窗第二个按钮是可选的「设置客户端包名」，默认留空：填了且该包装了才出现「打开我的客户端」，不填就完全不影响使用。详见 4.10。
 
 ### 4.13 ZeroTermux 的「引擎包」到底是什么（源码实证）
 

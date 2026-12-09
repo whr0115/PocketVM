@@ -161,17 +161,16 @@ class MainActivity : Activity() {
                 Entry("🖥", "启动 VNC 桌面", "Xfce + TigerVNC :1") {
                     sendCmd("bash /mnt/host/config/start-desktop.sh")
                 },
-                Entry("📡", "连接 RVNC", "没装就跳下载页") {
-                    VncClientHelper.openOrPrompt(this) { showVncInfo() }
+                Entry("📡", "VNC 连接地址", "只给地址，不绑定任何客户端") {
+                    VncClientHelper.showInfo(this)
                 },
                 Entry("⏹", "停止桌面 :1", "vncserver -kill :1") {
                     sendCmd("vncserver -kill :1")
                 },
-                Entry("ℹ", "连接参数", "127.0.0.1:5901 · 无密码") { showVncInfo() },
             )),
             Group("工具", listOf(
                 Entry("🔋", "保活设置", "关电池优化 / 开自启动") { openBatterySettings() },
-                Entry("🔍", "设备自检", "Android / 内核 / 页大小 / RVNC") { deviceInfo() },
+                Entry("🔍", "设备自检", "Android / 内核 / 页大小") { deviceInfo() },
                 Entry("❓", "关于", "版本与目录说明") { about() },
             )),
         )
@@ -413,18 +412,16 @@ class MainActivity : Activity() {
         else { s.write(cmd + "\n"); appendSystem("[已发送] $cmd\n") }
     }
 
-    private fun showVncInfo() {
-        AlertDialog.Builder(this)
-            .setTitle("VNC 连接参数")
-            .setMessage(VncClientHelper.CONNECTION_INFO)
-            .setPositiveButton("知道了", null).show()
-    }
-
     private fun deviceInfo() {
         val page = try {
             android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE).toString()
         } catch (_: Exception) { "未知" }
-        val rvnc = if (VncClientHelper.isInstalled(this)) "已安装" else "未安装（可跳下载页）"
+        val custom = VncClientHelper.customPackage(this)
+        val vncClient = when {
+            custom.isEmpty() -> "未设置（只用地址）"
+            VncClientHelper.isInstalled(this, custom) -> "$custom · 已安装"
+            else -> "$custom · 未安装"
+        }
         val kvm = if (File("/dev/kvm").exists()) "存在" else "无"
         AlertDialog.Builder(this)
             .setTitle("设备自检")
@@ -433,7 +430,8 @@ class MainActivity : Activity() {
                 "ABI: ${Build.SUPPORTED_ABIS.joinToString()}\n" +
                 "内核页大小: $page ${if (page == "16384") "（16KB 页）" else ""}\n" +
                 "/dev/kvm: $kvm\n" +
-                "RVNC: $rvnc\n" +
+                "VNC 地址: ${VncClientHelper.ADDRESS}\n" +
+                "自定义客户端: $vncClient\n" +
                 "共享目录: ${StorageManager.resolve(this).absolutePath}\n" +
                 "公共存储: ${if (StorageManager.isPublic(this)) "可用" else "未授权（数据仍会丢）"}")
             .setPositiveButton("知道了", null).show()
@@ -446,7 +444,7 @@ class MainActivity : Activity() {
                 "自研 Android Linux 容器：PTY + PRoot + Ubuntu ARM64。\n\n" +
                 "左侧抽屉是功能，右侧可切到文件管理（/sdcard/PocketVM）。\n" +
                 "下载系统 / proot 前会先测各镜像延迟与网速，含官方主站。\n" +
-                "桌面走 TigerVNC，RVNC 未安装时会跳下载页。\n\n" +
+                "桌面走 TigerVNC，App 只提供 ${VncClientHelper.ADDRESS}，不绑定任何 VNC 客户端。\n\n" +
                 "源码：whr0115/PocketVM（private）")
             .setPositiveButton("关闭", null).show()
     }

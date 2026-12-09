@@ -163,7 +163,7 @@ class RootfsManager(private val ctx: Context) {
         }
         rootInRootfs.mkdirs()   // 留作挂载点
 
-        // ⑤ 桌面启动脚本（RVNC 用），用户可在手机上直接编辑
+        // ⑤ 桌面启动脚本（任意 VNC 客户端都能连），用户可在手机上直接编辑
         val desktop = File(config, "start-desktop.sh")
         if (!desktop.exists()) copyAsset("config/start-desktop.sh", desktop)
 
