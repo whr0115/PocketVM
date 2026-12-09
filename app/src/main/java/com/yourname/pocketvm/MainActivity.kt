@@ -158,14 +158,14 @@ class MainActivity : Activity() {
                 Entry("⌨", "多功能键盘", "ESC / TAB / Ctrl / Alt / 方向键 · 显示或隐藏") { toggleKeyBar() },
             )),
             Group("桌面 / VNC", listOf(
-                Entry("🖥", "启动 VNC 桌面", "Xfce + TigerVNC :1") {
+                Entry("🖥", "启动 VNC 桌面", "Xfce + TigerVNC :1；放了 Viewer 页面会顺带起 WS 桥") {
                     sendCmd("bash /mnt/host/config/start-desktop.sh")
                 },
-                Entry("📡", "VNC 连接地址", "只给地址，不绑定任何客户端") {
+                Entry("📡", "VNC 连接地址", "裸 RFB 与浏览器网址，都只给地址") {
                     VncClientHelper.showInfo(this)
                 },
-                Entry("⏹", "停止桌面 :1", "vncserver -kill :1") {
-                    sendCmd("vncserver -kill :1")
+                Entry("⏹", "停止桌面 :1", "连桌面带 WebSocket 桥一起停") {
+                    sendCmd("vncserver -kill :1; [ -f /tmp/pocketvm-websockify.pid ] && kill $(cat /tmp/pocketvm-websockify.pid) 2>/dev/null; true")
                 },
             )),
             Group("工具", listOf(
@@ -430,7 +430,9 @@ class MainActivity : Activity() {
                 "ABI: ${Build.SUPPORTED_ABIS.joinToString()}\n" +
                 "内核页大小: $page ${if (page == "16384") "（16KB 页）" else ""}\n" +
                 "/dev/kvm: $kvm\n" +
-                "VNC 地址: ${VncClientHelper.ADDRESS}\n" +
+                "VNC 裸 RFB : ${VncClientHelper.ADDRESS}\n" +
+                "VNC 浏览器 : ${VncClientHelper.VIEWER_URL}\n" +
+                "Viewer 页面: ${if (File(StorageManager.resolve(this), "config/vnc-viewer/index.html").exists()) "已放置" else "未放置（WS 桥不启用）"}\n" +
                 "自定义客户端: $vncClient\n" +
                 "共享目录: ${StorageManager.resolve(this).absolutePath}\n" +
                 "公共存储: ${if (StorageManager.isPublic(this)) "可用" else "未授权（数据仍会丢）"}")
@@ -444,7 +446,8 @@ class MainActivity : Activity() {
                 "自研 Android Linux 容器：PTY + PRoot + Ubuntu ARM64。\n\n" +
                 "左侧抽屉是功能，右侧可切到文件管理（/sdcard/PocketVM）。\n" +
                 "下载系统 / proot 前会先测各镜像延迟与网速，含官方主站。\n" +
-                "桌面走 TigerVNC，App 只提供 ${VncClientHelper.ADDRESS}，不绑定任何 VNC 客户端。\n\n" +
+                "桌面走 TigerVNC，App 只给地址（${VncClientHelper.ADDRESS} / ${VncClientHelper.VIEWER_URL}），不绑定任何 VNC 客户端。\n" +
+                "把自己的 Viewer 页面放进 config/vnc-viewer/ 就会自动多一条 WebSocket 通道。\n\n" +
                 "源码：whr0115/PocketVM（private）")
             .setPositiveButton("关闭", null).show()
     }

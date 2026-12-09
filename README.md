@@ -14,7 +14,7 @@
 | 装上 APK → 一键跑起 Linux | ✅ | 点 **「启动 Linux」** 一个按钮：缺 proot 自动补、缺 rootfs 自动下、已有系统直接复用（见下面「全闭环」） |
 | 换签名 / 卸载重装后，系统和我写的代码还在 | ✅ | 数据全在 **`/sdcard/PocketVM/`**，卸载不删；且工程已配**固定签名**，以后覆盖安装不用卸载 |
 | 终端显示 ANSI 颜色、vim 全屏 | ✅ | 本地 `xterm.js`（离线 assets，不联网加载 CDN）；另有「文本模式」降级 |
-| 看图形桌面 | ✅ | 「桌面 / VNC」→ 起 Xfce + TigerVNC，App **只给地址** `127.0.0.1:5901`，用自己的 VNC 客户端连 |
+| 看图形桌面 | ✅ | 「桌面 / VNC」→ 起 Xfce + TigerVNC，App **只给地址**：`127.0.0.1:5901`（裸 RFB）或 `http://127.0.0.1:6080/`（浏览器 Viewer，需放 `vnc-viewer/` 页面） |
 
 ⚠️ **手机上的 APK 编辑器 / MT 管理器 / 在线打包器不适用**：这是 Gradle 源码工程（Kotlin + C/JNI），不是拿来反编译改现有 APK 的素材。
 
@@ -138,7 +138,8 @@ App 本身（UI、会话调度、PTY、前台服务、Profile 管理、rootfs �
 3. `apt update` 能真正跑完（不再反复 `Ign: ports.ubuntu.com`）→ 装好 `build-essential git vim python3`
 4. `vim` 能进全屏编辑、中文不碎（说明 xterm.js + PTY + `TIOCSWINSZ` 都通了）
 5. 在 `/root` 里 `echo hi > a.txt` → 卸载 APK → 重装 → 点「启动 Linux」→ `cat /root/a.txt` 还在
-6. 点「桌面 / VNC → 启动 VNC 桌面」起服务 → 点「VNC 连接地址」看到 `127.0.0.1:5901` 并能复制 → 用自己的 VNC 客户端填这个地址连上 Xfce；全程不出现任何应用商店/下载页跳转
+6. 点「桌面 / VNC → 启动 VNC 桌面」起服务 → 点「VNC 连接地址」看到 `127.0.0.1:5901` 与 `http://127.0.0.1:6080/` 并能分别复制 → 用自己的客户端连上 Xfce；全程不出现任何应用商店/下载页跳转
+6b. 把自写 Viewer 的 `vnc-viewer/` 放进 `config/` 后重启桌面 → 脚本自动装 websockify 并起 6080 桥 → 浏览器打开 `http://127.0.0.1:6080/` 点「连接」看到同一个桌面（不另起第二套 X）
 7. 切后台 10 分钟回来会话还在；点「停止」进程组被干净回收
 8. ☰ 打开侧栏 → 点「文件管理」→ 能进 `home/`、能预览 `config/start-desktop.sh`
 9. 清掉 App 数据后首次点「启动 Linux」→ 先弹系统源测速窗（显示延迟 / MB/s、不可用源标 ✗）→ 再弹 proot 源窗 → 选完才开始下载；开代理的人选官方主站也能保存
@@ -165,7 +166,10 @@ PocketVM/
 │   ├── DownloadPrefs.kt               # MirrorCatalog / MirrorBench / 用户选源持久化
 │   ├── MirrorPicker.kt                # 下载前测速弹窗（含官方主站）
 │   ├── FileBrowser.kt                 # 右侧文件管理（含快捷跳转与文本预览）
-│   ├── VncClientHelper.kt             # 只展示/复制 VNC 地址 + 可选自定义客户端包名（默认空）
+│   ├── VncClientHelper.kt             # 裸 RFB / 浏览器双地址展示与复制 + 可选自定义客户端包名（默认空）
+│   │
+│   └── assets/config/start-desktop.sh # TigerVNC :1 + 可选 websockify 桥（检测 vnc-viewer/ 页面）
+│       app 安装后 → /sdcard/PocketVM/config/（含预建的 vnc-viewer/ 与 PUT_VIEWER_HERE.txt）
 │   ├── ExtraKeyBar.kt                 # 多功能键盘（ESC/TAB/Ctrl/Alt/方向键/F1-F6）
 │   ├── EngineBackend.kt               # 引擎抽象（Linux / Windows 双 Profile 预留）
 │   ├── ProotLinuxBackend.kt           # 拼 proot 命令 + 挂载 home/shared/host
@@ -439,24 +443,51 @@ Android 12 的 Phantom Process Killer 会 SIGKILL 后台子进程（`signal 9`�
 
 1. **启动 VNC 桌面** — 在会话里执行 `bash /mnt/host/config/start-desktop.sh`
    - 首次自动 `apt update` + 装 `xfce4 tigervnc-standalone-server dbus-x11 fonts-noto-cjk …`（约 300 MB，耐心等）
-   - 之后秒起，会打印 `桌面已启动`
-2. **VNC 连接地址** — 弹窗显示地址，可一键复制
-3. **停止桌面 :1** — `vncserver -kill :1`
+   - 若 `config/vnc-viewer/index.html` 存在，额外装 `websockify` 并起一条 WebSocket 桥
+   - 之后秒起，会打印两条地址
+2. **VNC 连接地址** — 弹窗显示两种地址，各可一键复制
+3. **停止桌面 :1** — `vncserver -kill :1`，顺带停掉 WebSocket 桥
 
-连接信息：
+连接信息（全部只绑 `127.0.0.1`）：
 
 ```
-地址：127.0.0.1:5901
-URL ：vnc://127.0.0.1:5901
-密码：无（只监听 127.0.0.1，局域网扫不到）
-桌面：Xfce，默认 1280x720，RFB 3.8
+裸 RFB ：127.0.0.1:5901          vnc://127.0.0.1:5901
+浏览器 ：http://127.0.0.1:6080/   ws://127.0.0.1:6080/websockify
+密码：无（-SecurityTypes None，仅本机回环）
+桌面：Xfce，默认 1280x720，RFB 3.8 / None 鉴权
 ```
 
-**为什么不做客户端检测**：用户可能自己写 VNC 客户端，包名还没定。所以 App **不检测 RVNC / bVNC、不跳应用商店或官网、不推荐任何具体 App**，代码里没有写死任何 VNC 客户端包名。侧栏地址弹窗只有「复制地址」和「关闭」。
+**两条通道是同一个 Xvnc 桌面**：TigerVNC 照旧监听 5901 裸 TCP；`websockify --web=config/vnc-viewer 127.0.0.1:6080 127.0.0.1:5901` 只做 RFB↔WebSocket 字节转发并托管静态页。不放 Viewer 页面就完全不装 websockify、不起桥，行为跟以前一样。
 
-弹窗里另有一个**完全可选**的「设置客户端包名」：默认空，不填就什么都不做；哪天自己的客户端包名定了一填进去，且手机上装了，弹窗才多出「打开我的客户端」按钮。不填也不影响拿地址去连。
+**为什么不做客户端检测**：用户自己写 VNC 客户端，包名还没定。所以 App **不检测任何客户端、不跳应用商店或官网、不推荐任何具体 App**，代码里没有写死任何 VNC 客户端包名。地址弹窗只有「复制裸 RFB 地址」「复制浏览器 Viewer 网址」「设置客户端包名（可选）」「关闭」。
 
-用自己的客户端时，只要能连 `127.0.0.1:5901`、支持无密码 RFB 即可；脚本在 `/sdcard/PocketVM/config/start-desktop.sh`，端口、分辨率、桌面环境都可以直接改。
+弹窗里那个**完全可选**的「设置客户端包名」默认空，不填就什么都不做；哪天包名定了填进去、且手机上装了，才多出「打开我的客户端」。不填也不影响拿地址去连。
+
+### 4.10.1 适配 `whr0115/pocketvm-vnc-viewer`（实测）
+
+这个 Viewer 是**纯网页**（`index.html` + `app.js` + `rfb.js`），走 noVNC 的 WebSocket 路线，不是 Android APK；没有 `build.gradle` / `AndroidManifest` / 包名。它连的是 `ws://<host>/websockify`，而浏览器没有裸 TCP socket，所以**不能直接填 `127.0.0.1:5901`**，必须经 websockify。
+
+**协议层完全适配**（沙盒里起真实服务实测过，不是纸面推断）：
+
+| 检查项 | 结果 |
+|---|---|
+| `websockify --web` 接受 `/websockify` 升级路径 | ✅ 日志 `Path: '/websockify'`，静态页 `GET / → 200` |
+| TigerVNC `Xvnc :1 -SecurityTypes None` + 你的 `rfb.js` | ✅ `ready 640x480`，无错误 |
+| 画面持续变化时的增量帧 | ✅ 连收 9 帧，stage 保持 `messages`，没触发「未声明的编码」 |
+| x11vnc `-nopw` + 你的 `rfb.js` | ✅ `ready 640x480` |
+| RFB 3.8 / SecurityType None / SetPixelFormat(bpp32) / Raw / CopyRect / DesktopSize | ✅ 全部对得上 |
+
+TigerVNC 会严格遵守客户端声明的编码集合，不会塞 Tight / Cursor 等带载荷的伪编码；你的 `handleFBUpdate` 预扫描逻辑工作正常。`sources.list` 已开 `jammy universe`，`websockify` 能直接 `apt install`。
+
+**但有 3 处不对齐，已经在本工程侧抹平：**
+
+1. **缺桥**：原 App 只有 5901 裸 TCP → 现在 `start-desktop.sh` 检测到 `vnc-viewer/index.html` 会自动起 6080 桥到 5901，不用再手动跑第二份脚本
+2. **端口错位**：你仓库的 `start-desktop.sh` 默认 `VNC_PORT=5900` / `Xvfb :99` / `x11vnc`，而 App 起的是 5901 的 Xvnc。它 `port_busy 5900` 检测不到 5901，会**再起一套 X**，两套桌面并存。若仍想用你那份脚本，要显式 `VNC_PORT=5901 WS_PORT=6081 bash ...`
+3. **容器路径**：你 README 里 `bash /sdcard/PocketVM/config/start-desktop.sh` 在 PRoot 容器里**路径不存在** —— 工程只把公共目录绑成 `/mnt/host`，没绑 `/sdcard`。容器内正确写法是 `bash /mnt/host/config/start-desktop.sh`（`/sdcard/...` 是手机侧文件管理器看的角度）
+
+**推荐用法**：把你仓库的 `vnc-viewer/` 三个文件放到 `/sdcard/PocketVM/config/vnc-viewer/`（App 已预建目录并放了 `PUT_VIEWER_HERE.txt` 说明），侧栏点一次「启动 VNC 桌面」，然后浏览器开 `http://127.0.0.1:6080/` 点「连接」。桌面只用一份 Xvnc，两个入口都通。
+
+> 它 README 里「App 里『连接 RVNC』会先查 `com.realvnc.viewer.android`」是旧版行为，现在已经删掉了，见 4.12。
 
 轻量模式：改 `start-desktop.sh` 里的 `DESKTOP=minimal`（openbox + tint2，省内存）；分辨率改 `GEOM`。脚本就在 `/sdcard/PocketVM/config/` 里，**用手机文件管理器就能改，改完直接执行，不用重新打包 APK**。
 
@@ -515,11 +546,13 @@ apt update && apt install -y build-essential git vim neovim python3 cmake tmux
 
 > 2026-12-09 实测：腾讯云镜像完整可用（SHA-256 一致）；SJTU 偶发返回 HTML；TUNA / USTC / 官方 cdimage 的这条路径对脚本 403。所以默认推荐腾讯云，有代理的用户可以选官方主站。
 
-#### VNC：只给地址
+#### VNC：只给地址（双通道）
 
-侧栏「VNC 连接地址」弹窗只做两件事：**显示 `127.0.0.1:5901`** 和 **一键复制**。不检测 `com.realvnc.viewer.android`、不找 bVNC、不跳 `market://` / Play / 官网，代码里没有任何写死的 VNC 客户端包名 —— 因为客户端由用户自己决定，包名现在还没定。
+侧栏「VNC 连接地址」弹窗显示两组地址，分别可复制：裸 RFB `127.0.0.1:5901`，浏览器 Viewer `http://127.0.0.1:6080/`（附 `ws://…/websockify`）。不检测 `com.realvnc.viewer.android`、不找 bVNC、不跳 `market://` / Play / 官网，代码里没有任何写死的 VNC 客户端包名 —— 客户端由用户自己决定，包名现在还没定。
 
-弹窗第二个按钮是可选的「设置客户端包名」，默认留空：填了且该包装了才出现「打开我的客户端」，不填就完全不影响使用。详见 4.10。
+6080 那条是给自写的网页 Viewer 用的：`start-desktop.sh` 发现 `config/vnc-viewer/index.html` 就自动起 websockify 桥到同一个 5901 桌面；不放页面就不启用。浏览器没有裸 TCP socket，所以网页 Viewer 必须走这条，直接填 5901 连不上。
+
+菜单里另有完全可选的「设置客户端包名」，默认留空：填了且该包装了才出现「打开我的客户端」，不填完全不影响使用。详见 4.10 / 4.10.1。
 
 ### 4.13 ZeroTermux 的「引擎包」到底是什么（源码实证）
 

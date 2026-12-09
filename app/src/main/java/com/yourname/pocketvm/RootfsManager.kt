@@ -163,16 +163,38 @@ class RootfsManager(private val ctx: Context) {
         }
         rootInRootfs.mkdirs()   // 留作挂载点
 
-        // ⑤ 桌面启动脚本（任意 VNC 客户端都能连），用户可在手机上直接编辑
+        // ⑤ 桌面启动脚本（不绑定任何 VNC 客户端），用户可在手机上直接编辑
         val desktop = File(config, "start-desktop.sh")
         if (!desktop.exists()) copyAsset("config/start-desktop.sh", desktop)
+
+        // ⑥ 自写浏览器 Viewer 的落点：放不放都行，不放就只有裸 RFB 通道
+        val viewerDir = File(config, "vnc-viewer")
+        viewerDir.mkdirs()
+        if (File(viewerDir, "index.html").exists().not()) {
+            File(viewerDir, "PUT_VIEWER_HERE.txt").writeText(
+                "把你自己写的 VNC Viewer 页面放这个目录（至少要有 index.html）。\n" +
+                "例如 whr0115/pocketvm-vnc-viewer 里的 vnc-viewer/ 三个文件：\n" +
+                "  index.html / app.js / rfb.js\n\n" +
+                "放好后，侧栏「启动 VNC 桌面」会：\n" +
+                "  1. 起 TigerVNC 127.0.0.1:5901（裸 RFB，无密码）\n" +
+                "  2. 自动装 websockify 并起 127.0.0.1:6080 桥到 5901\n" +
+                "  3. 浏览器打开 http://127.0.0.1:6080/ 即可看到桌面\n\n" +
+                "不放这个文件就完全不装 websockify、不起桥，行为跟以前一样。\n" +
+                "App 不预置也不绑定任何客户端，只提供地址。\n"
+            )
+        }
 
         File(config, "README.txt").writeText(
             "PocketVM 用户配置目录（卸载 App 不会删）\n" +
             "------------------------------------------\n" +
             "sources.list      apt 源，改完点「重装 rootfs」生效\n" +
             "start-desktop.sh  VNC 桌面启动脚本，改完直接执行即可\n" +
+            "vnc-viewer/       可选：放自写的浏览器 Viewer 页面（有 index.html 才启用 WS 桥）\n" +
             "ROOTFS_STAMP      当前系统版本记录\n" +
+            "\nVNC 地址（都只绑 127.0.0.1，无密码）：\n" +
+            "  裸 RFB    127.0.0.1:5901\n" +
+            "  浏览器    http://127.0.0.1:6080/   ← 需 vnc-viewer/ 页面\n" +
+            "  WebSocket ws://127.0.0.1:6080/websockify\n" +
             "\n同级目录：\n" +
             "home/      容器里的 /root，写的代码放这里，重装不丢\n" +
             "shared/    手机 ↔ 容器互传\n" +

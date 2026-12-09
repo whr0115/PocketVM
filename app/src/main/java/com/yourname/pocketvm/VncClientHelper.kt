@@ -13,29 +13,39 @@ import android.widget.Toast
 /**
  * VNC 只负责一件事：把连接地址给出来。
  *
- * 不检测任何客户端、不判断 RVNC / bVNC 装没装、不跳应用商店或下载页。
- * 用户可能自己写 VNC 客户端，包名现在还没定，所以这里不写死任何包名。
+ * 不检测任何客户端、不判断装没装、不跳应用商店或下载页。
+ * 用户自己写 Viewer，包名现在还没定，所以代码里不写死任何客户端包名。
  *
- * 唯一的可选项是「自定义客户端包名」：默认空，用户哪天想好了自己填，
- * 填了且手机上确实装了，弹窗才多出一个「打开」按钮；不填就完全不出现。
- * 即使不填，也不影响拿地址去连。
+ * 桌面起在容器里（TigerVNC :1），同时提供两条通道，都只绑 127.0.0.1：
+ *   ① 裸 TCP RFB   127.0.0.1:5901        任意 RFB 3.8 / 无密码客户端
+ *   ② WebSocket     127.0.0.1:6080        浏览器里自写的 JS Viewer（websockify 桥）
+ *
+ * ② 只在 /sdcard/PocketVM/config/vnc-viewer/index.html 存在时由桌面脚本自动起，
+ * 没有页面就完全不影响 ①。这里只展示/复制地址，不负责托管页面。
  */
 object VncClientHelper {
 
-    /** 服务只在容器里监听回环地址，局域网/外网都连不到 */
     const val HOST = "127.0.0.1"
-    const val PORT = 5901
+    const val PORT = 5901          // TigerVNC :1
     const val ADDRESS = "$HOST:$PORT"
     const val VNC_URL = "vnc://$ADDRESS"
 
+    const val WEB_PORT = 6080      // websockify（可选）
+    const val VIEWER_URL = "http://$HOST:$WEB_PORT/"
+    const val WS_URL = "ws://$HOST:$WEB_PORT/websockify"
+
     const val CONNECTION_INFO =
-        "地址：$ADDRESS\n" +
-        "URL ：$VNC_URL\n" +
+        "裸 RFB ：$ADDRESS\n" +
+        "vnc:// ：$VNC_URL\n" +
+        "浏览器 ：$VIEWER_URL\n" +
+        "WS     ：$WS_URL\n" +
         "密码：无（只监听 127.0.0.1，局域网不可达）\n" +
-        "分辨率：1280x720 · 桌面：Xfce · RFB 3.8\n\n" +
-        "起服务：侧栏「启动 VNC 桌面」，或容器内执行\n" +
-        "  bash /mnt/host/config/start-desktop.sh\n" +
-        "脚本：/sdcard/PocketVM/config/start-desktop.sh\n" +
+        "分辨率：1280x720 · 桌面：Xfce · RFB 3.8 / None 鉴权\n\n" +
+        "① 任意支持无密码 RFB 的客户端填 $ADDRESS 即可\n" +
+        "② 浏览器 Viewer 放 /sdcard/PocketVM/config/vnc-viewer/，\n" +
+        "   桌面脚本会自动起 websockify 桥，打开 $VIEWER_URL\n\n" +
+        "起服务：侧栏「启动 VNC 桌面」\n" +
+        "容器内：bash /mnt/host/config/start-desktop.sh\n" +
         "停服务：vncserver -kill :1"
 
     private const val PREF = "pocketvm_vnc"
@@ -51,39 +61,35 @@ object VncClientHelper {
         true
     } catch (_: Exception) { false }
 
-    /** 唯一入口：弹一个只有地址（和可选复制）的框 */
+    /** 唯一入口：只显示地址，并提供复制两种地址 */
     fun showInfo(activity: Activity) {
         val pkg = customPackage(activity)
         val canOpen = pkg.isNotEmpty() && isInstalled(activity, pkg)
-
-        val builder = AlertDialog.Builder(activity)
+        val items = arrayOf(
+            "复制裸 RFB 地址 · $ADDRESS",
+            "复制浏览器 Viewer 网址 · $VIEWER_URL",
+            if (canOpen) "打开我的客户端（$pkg）" else "设置客户端包名（可选，可留空）",
+            "关闭",
+        )
+        AlertDialog.Builder(activity)
             .setTitle("VNC 连接地址")
             .setMessage(CONNECTION_INFO)
-            .setPositiveButton("关闭", null)
-            .setNeutralButton("复制地址", null)
-
-        if (canOpen) {
-            builder.setNegativeButton("打开我的客户端", null)
-        } else {
-            // 不填包名时也给一个入口，但绝不引导下载任何具体 App
-            builder.setNegativeButton("设置客户端包名", null)
-        }
-
-        val dlg = builder.create()
-        dlg.setOnShowListener {
-            dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { copyAddress(activity) }
-            dlg.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
-                if (canOpen) openCustom(activity, pkg) else promptCustomPackage(activity)
-                dlg.dismiss()
+            .setItems(items) { d, which ->
+                when (which) {
+                    0 -> copy(activity, "VNC 地址", ADDRESS)
+                    1 -> copy(activity, "Viewer 网址", VIEWER_URL)
+                    2 -> if (canOpen) openCustom(activity, pkg) else promptCustomPackage(activity)
+                }
+                d.dismiss()
             }
-        }
-        dlg.show()
+            .setNegativeButton("关闭", null)
+            .show()
     }
 
-    private fun copyAddress(activity: Activity) {
+    private fun copy(activity: Activity, label: String, text: String) {
         val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("VNC 地址", ADDRESS))
-        Toast.makeText(activity, "已复制 $ADDRESS", Toast.LENGTH_SHORT).show()
+        cm.setPrimaryClip(ClipData.newPlainText(label, text))
+        Toast.makeText(activity, "已复制 $text", Toast.LENGTH_SHORT).show()
     }
 
     /** 只填包名，不预设、不推荐、不校验是不是 VNC 客户端 */
