@@ -27,7 +27,7 @@
 | 现象 | 根因 | 修法 |
 |---|---|---|
 | 终端全是 `[?2004l`、`[33m`、方块 | 第一版用 `TextView` 直接回显 PTY 字节，ANSI 转义没渲染；且 UTF-8 按 8KB 分块解码会切断中文 | 换成本地 `xterm.js`，原始字节进 JS 的 `TextDecoder(stream)`；保留 `AnsiFilter` 文本降级 |
-| 每次构建签名不同 → 只能卸载重装 → 写的东西全丢 | debug 构建各自生成 keystore，Android 拒绝不同签名覆盖安装 | 统一到仓库内 `keystore/pocketvm-release.jks`，`build.gradle.kts` 让 **debug 与 release 共用**同一签名；同时把数据迁出私有目录 |
+| 每次构建签名不同 → 只能卸载重装 → 写的东西全丢 | debug 构建各自生成 keystore，Android 拒绝不同签名覆盖安装 | 统一到私有 `signature-key` 仓库的 `pocketVM.jks`（构建时下载到 `keystore/pocketvm-release.jks`），`build.gradle.kts` 让 **debug 与 release 共用**同一签名；同时把数据迁出私有目录 |
 | 想要用户目录下的共享目录 | 原来用 `getExternalFilesDir()`，**卸载时一样被删** | 迁到公共 `/sdcard/PocketVM/`，`home/` 绑定成容器 `/root`，整个根绑定成 `/mnt/host` |
 | 想用 RVNC 连桌面 | 容器里没有 X server / VNC | `config/start-desktop.sh` 装 Xfce + TigerVNC，只监听 `127.0.0.1:5901`，App 内一键拉起 VNC 客户端 |
 
@@ -145,7 +145,7 @@ App 本身（UI、会话调度、PTY、前台服务、Profile 管理、rootfs �
 
 ```
 PocketVM/
-├── keystore/pocketvm-release.jks      # ★ 唯一固定签名（随私有仓库保存）
+├── keystore/pocketvm-release.jks      # ★ 固定签名（构建时从私有 signature-key 仓库下载，不进本仓库）
 ├── gradlew / gradlew.bat             # Gradle wrapper 脚本（已含 jar）
 ├── gradle/wrapper/                   # gradle-wrapper.properties → Gradle 8.7
 ├── gradle.properties / settings.gradle.kts / build.gradle.kts
@@ -351,21 +351,22 @@ Android 12 的 Phantom Process Killer 会 SIGKILL 后台子进程（`signal 9`�
 
 以前每次让不同工具构建，都用了各自的 `debug.keystore`。Android 拒绝**不同签名**覆盖安装，于是只能卸载 → `/data/data/com.yourname.pocketvm/` 整个被删 → rootfs 和写的代码全没。
 
-现在工程里**只有一套**签名（你的 `build-release.sh` 生成的那套，已随 v0.1.2/v0.1.3 提交）：
+现在工程里**只有一套**签名（自 v0.1.3 起统一，密钥存放在私有 `whr0115/signature-key` 仓库）：
 
 | 文件 | 作用 |
 |---|---|
-| `keystore/pocketvm-release.jks` | 自签名证书，有效期到 2054 年，**在版本库里** |
+| `whr0115/signature-key` 的 `pocketVM.jks` | 自签名证书，有效期到 2054 年；**私有仓库保存，不随 PocketVM 分发** |
+| `keystore/pocketvm-release.jks` | 构建时自动下载到本地的副本，已被 `.gitignore` 排除 |
 | `app/build.gradle.kts` | `signingConfigs.create("pocketvm")`，debug 与 release **都指向它** |
-| `.gitignore` | `*.jks` 全局排除，但对这一个文件开了 `!keystore/pocketvm-release.jks` 例外 |
+| `.gitignore` | `keystore/` 整目录忽略，密钥不会误提交 |
 
 所以：
 
-- 不管用 Android Studio、`./gradlew :app:assembleDebug` 还是 `scripts/build-release.sh`，**任何机器 clone 下来签名都完全一致**
+- 有 `signature-key` 仓库权限的机器，`scripts/build-release.sh` 会自动取密钥，**签名完全一致**
 - `adb install -r` / 直接点 APK 覆盖安装即可，**数据不丢**
 - SHA-256 证书指纹：`74:86:56:D2:5F:81:E3:87:FF:B0:C7:A5:CD:38:9C:41:27:C0:56:9F:D6:87:3F:C4:8E:57:0A:5D:55:36:3D:7C`
 
-🔴 密钥和口令是随**私有仓库**保存的（当前 `whr0115/PocketVM` 是 private）。**仓库若要转公开，必须先删掉这个 jks、换一把新密钥**——届时签名变了，只能卸载重装一次。除此之外不用再备份：clone 即还原。
+🔴 密钥和口令只保存在**私有** `whr0115/signature-key` 仓库，`PocketVM` 可以公开。新机器要么设置 `GITHUB_TOKEN` 后跑构建脚本，要么手动把 `pocketVM.jks` 放到 `keystore/pocketvm-release.jks`。
 
 > 收尾时把另一套本地临时密钥（`release.jks` + `keystore.properties`）删掉了，避免两套并存反而造成签名不一致。
 
