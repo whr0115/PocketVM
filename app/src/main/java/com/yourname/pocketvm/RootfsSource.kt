@@ -21,11 +21,16 @@ object RootfsSource {
 
     const val DISTRO_LABEL = "Ubuntu 22.04 base (arm64)"
 
-    /** 顺序即 fallback 顺序；同一个目录结构，放在 /ubuntu-cdimage/ubuntu-base/releases/22.04/release/ */
+    /**
+     * 兜底顺序（实际下载优先用 DownloadPrefs/MirrorCatalog 里用户测速选中的源）。
+     * 2026-12-09 实测：腾讯云完整 27,660,560 字节且 SHA256SUMS 可读；
+     * SJTU 偶发返回 HTML 反爬页；TUNA/USTC 的 ubuntu-base 路径常 403；
+     * 官方 cdimage 对部分网络 403，留给开代理的用户。
+     */
     val MIRRORS = listOf(
+        "https://mirrors.cloud.tencent.com/ubuntu-cdimage/ubuntu-base/releases/22.04/release/",
         "https://mirror.sjtu.edu.cn/ubuntu-cdimage/ubuntu-base/releases/22.04/release/",
         "https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cdimage/ubuntu-base/releases/22.04/release/",
-        // 官方源在部分网络下会 403，放最后兜底；真机上通常可直连
         "https://cdimage.ubuntu.com/ubuntu-base/releases/22.04/release/",
     )
 

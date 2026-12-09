@@ -1,111 +1,221 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:padding="10dp"
-    android:background="#101418">
+    android:background="@color/bg_app">
 
+    <!-- ============ 主内容 ============ -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal">
-        <Button android:id="@+id/btnStart"
-            android:layout_width="0dp" android:layout_height="wrap_content"
-            android:layout_weight="1" android:text="启动 Linux" />
-        <Button android:id="@+id/btnStop"
-            android:layout_width="0dp" android:layout_height="wrap_content"
-            android:layout_weight="1" android:text="停止" />
-        <Button android:id="@+id/btnBattery"
-            android:layout_width="0dp" android:layout_height="wrap_content"
-            android:layout_weight="1" android:text="保活" />
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <!-- 顶栏 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="54dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:background="@color/bg_bar"
+            android:paddingLeft="12dp"
+            android:paddingRight="12dp"
+            android:elevation="4dp">
+
+            <TextView android:id="@+id/btnMenu"
+                android:layout_width="40dp" android:layout_height="40dp"
+                android:gravity="center"
+                android:text="☰" android:textSize="21sp"
+                android:textColor="@color/accent"
+                android:background="@drawable/bg_item" />
+
+            <LinearLayout
+                android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1" android:orientation="vertical"
+                android:layout_marginLeft="8dp">
+                <TextView
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="PocketVM" android:textSize="17sp"
+                    android:textStyle="bold" android:textColor="@color/text_main" />
+                <TextView android:id="@+id/subtitle"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="Linux 容器 · xterm.js" android:textSize="10sp"
+                    android:textColor="@color/text_dim" />
+            </LinearLayout>
+
+            <TextView android:id="@+id/chipStatus"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="● 检查中" android:textSize="11sp"
+                android:textColor="@color/accent"
+                android:background="@drawable/bg_chip" />
+        </LinearLayout>
+
+        <!-- 内容区：终端 / 文件管理 二选一 -->
+        <FrameLayout android:id="@+id/content"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <!-- 终端面板 -->
+            <LinearLayout android:id="@+id/termPanel"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:orientation="vertical"
+                android:padding="8dp">
+
+                <FrameLayout android:id="@+id/termHost"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:background="@color/terminal_bg">
+                    <ScrollView
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent">
+                        <TextView android:id="@+id/textOutput"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:padding="6dp"
+                            android:typeface="monospace"
+                            android:textSize="11sp"
+                            android:textColor="#C8E6C9"
+                            android:textIsSelectable="true" />
+                    </ScrollView>
+                </FrameLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:layout_marginTop="8dp">
+
+                    <EditText android:id="@+id/input"
+                        android:layout_width="0dp" android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:hint="备用输入行"
+                        android:inputType="text"
+                        android:singleLine="true"
+                        android:background="@drawable/bg_input"
+                        android:textColor="@color/text_main"
+                        android:textColorHint="@color/text_dim" />
+
+                    <TextView android:id="@+id/btnSend"
+                        android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:layout_marginLeft="8dp"
+                        android:paddingLeft="16dp" android:paddingRight="16dp"
+                        android:paddingTop="10dp" android:paddingBottom="10dp"
+                        android:gravity="center"
+                        android:text="发送" android:textSize="13sp"
+                        android:textColor="@color/bg_app"
+                        android:background="@drawable/bg_chip" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- 文件管理面板 -->
+            <LinearLayout android:id="@+id/filePanel"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:orientation="vertical"
+                android:padding="10dp"
+                android:background="@color/bg_panel"
+                android:visibility="gone">
+
+                <TextView android:id="@+id/filePath"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="/sdcard/PocketVM"
+                    android:textSize="11sp" android:textColor="@color/accent"
+                    android:background="@drawable/bg_card"
+                    android:layout_marginBottom="6dp" />
+
+                <ScrollView
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1">
+                    <LinearLayout android:id="@+id/fileList"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+                </ScrollView>
+            </LinearLayout>
+        </FrameLayout>
+
+        <ProgressBar android:id="@+id/progress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:max="100"
+            android:visibility="gone" />
+
+        <TextView android:id="@+id/status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingLeft="12dp" android:paddingRight="12dp"
+            android:paddingTop="6dp" android:paddingBottom="6dp"
+            android:textSize="11sp"
+            android:textColor="@color/text_sub"
+            android:background="@color/bg_bar"
+            android:text="检查环境中…" />
     </LinearLayout>
 
-    <LinearLayout
+    <!-- ============ 抽屉遮罩 ============ -->
+    <View android:id="@+id/drawerMask"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal">
-        <Button android:id="@+id/btnDownloadProot"
-            android:layout_width="0dp" android:layout_height="wrap_content"
-            android:layout_weight="1" android:text="下载 proot" />
-        <Button android:id="@+id/btnImportProot"
-            android:layout_width="0dp" android:layout_height="wrap_content"
-            android:layout_weight="1" android:text="导入 proot" />
-        <Button android:id="@+id/btnReinstall"
-            android:layout_width="0dp" android:layout_height="wrap_content"
-            android:layout_weight="1" android:text="重装 rootfs" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal">
-        <Button android:id="@+id/btnStorage"
-            android:layout_width="0dp" android:layout_height="wrap_content"
-            android:layout_weight="1" android:text="存储权限" />
-        <Button android:id="@+id/btnTextMode"
-            android:layout_width="0dp" android:layout_height="wrap_content"
-            android:layout_weight="1" android:text="文本模式" />
-        <Button android:id="@+id/btnDesktop"
-            android:layout_width="0dp" android:layout_height="wrap_content"
-            android:layout_weight="1" android:text="桌面 / VNC" />
-    </LinearLayout>
-
-    <TextView android:id="@+id/status"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
-        android:textSize="11sp"
-        android:textColor="#90CAF9"
-        android:text="检查环境中…" />
-
-    <ProgressBar android:id="@+id/progress"
-        style="?android:attr/progressBarStyleHorizontal"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:max="100"
+        android:layout_height="match_parent"
+        android:background="#99000000"
         android:visibility="gone" />
 
-    <!-- xterm.js 主渲染区；textOutput 是 WebView 加载失败时的纯文本降级 -->
-    <FrameLayout android:id="@+id/termHost"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:layout_marginTop="6dp"
-        android:background="#000000">
+    <!-- ============ 左侧功能抽屉（ZeroTermux 风格） ============ -->
+    <LinearLayout android:id="@+id/drawer"
+        android:layout_width="292dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="start"
+        android:orientation="vertical"
+        android:background="@color/bg_bar"
+        android:translationX="-300dp"
+        android:elevation="12dp">
+
+        <!-- 头部卡片 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@color/bg_card"
+            android:layout_margin="12dp"
+            android:padding="16dp">
+            <TextView
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="▣ PocketVM" android:textSize="19sp"
+                android:textStyle="bold" android:textColor="@color/text_main" />
+            <TextView
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="自研 PTY · PRoot · Ubuntu ARM64"
+                android:textSize="11sp" android:textColor="@color/text_dim"
+                android:layout_marginTop="4dp" />
+            <TextView android:id="@+id/drawerState"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="● 环境检查中" android:textSize="11sp"
+                android:textColor="@color/accent"
+                android:background="@drawable/bg_chip"
+                android:layout_marginTop="10dp" />
+        </LinearLayout>
 
         <ScrollView
             android:layout_width="match_parent"
-            android:layout_height="match_parent">
-            <TextView android:id="@+id/textOutput"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+            <LinearLayout android:id="@+id/menuList"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:padding="6dp"
-                android:typeface="monospace"
-                android:textSize="11sp"
-                android:textColor="#C8E6C9"
-                android:textIsSelectable="true" />
+                android:orientation="vertical"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
+                android:paddingBottom="16dp" />
         </ScrollView>
-    </FrameLayout>
 
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:orientation="horizontal">
-
-        <EditText android:id="@+id/input"
-            android:layout_width="0dp" android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:hint="备用输入行（也可直接点终端用软键盘）"
-            android:inputType="text"
-            android:singleLine="true"
-            android:textColor="#FFFFFF"
-            android:textColorHint="#607D8B" />
-
-        <Button android:id="@+id/btnSend"
-            android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="发送" />
+        <TextView
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="v0.1.3 · 侧栏功能 / 右侧文件"
+            android:textSize="10sp" android:textColor="@color/text_dim"
+            android:gravity="center"
+            android:padding="10dp" />
     </LinearLayout>
 
-</LinearLayout>
+</FrameLayout>

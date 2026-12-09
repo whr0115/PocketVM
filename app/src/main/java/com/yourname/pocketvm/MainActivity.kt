@@ -5,52 +5,74 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
+import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.view.Gravity
 import android.view.View
-import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import java.io.File
 
 /**
- * 主界面：本地 xterm.js 渲染真终端（ANSI 颜色 / 光标 / vim 全屏），
- * 文本模式作为 WebView 异常时的降级。
+ * ZeroTermux 布局：左侧抽屉放功能，右侧主区在「终端 / 文件管理」之间切换。
+ * 深色卡片式美化，纯原生 View，不引 Material / 第三方 UI 库。
  */
 class MainActivity : Activity() {
 
+    private lateinit var drawer: LinearLayout
+    private lateinit var drawerMask: View
+    private lateinit var menuList: LinearLayout
+    private lateinit var drawerState: TextView
+    private lateinit var chipStatus: TextView
+    private lateinit var subtitle: TextView
+    private lateinit var termPanel: LinearLayout
+    private lateinit var filePanel: LinearLayout
     private lateinit var termHost: FrameLayout
     private lateinit var textOutput: TextView
     private lateinit var input: EditText
     private lateinit var progress: ProgressBar
     private lateinit var status: TextView
-    private lateinit var btnStart: Button
-    private lateinit var btnTextMode: Button
+    private lateinit var filePath: TextView
     private lateinit var renderer: TerminalRenderer
+    private lateinit var browser: FileBrowser
 
     private val handler = Handler(Looper.getMainLooper())
     private val ansi = AnsiFilter()
     private var textMode = false
+    private var drawerOpen = false
     private var infoShown = false
+
+    private data class Entry(val icon: String, val title: String, val sub: String, val run: () -> Unit)
+    private data class Group(val name: String, val entries: List<Entry>)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        drawer = findViewById(R.id.drawer)
+        drawerMask = findViewById(R.id.drawerMask)
+        menuList = findViewById(R.id.menuList)
+        drawerState = findViewById(R.id.drawerState)
+        chipStatus = findViewById(R.id.chipStatus)
+        subtitle = findViewById(R.id.subtitle)
+        termPanel = findViewById(R.id.termPanel)
+        filePanel = findViewById(R.id.filePanel)
         termHost = findViewById(R.id.termHost)
         textOutput = findViewById(R.id.textOutput)
         input = findViewById(R.id.input)
         progress = findViewById(R.id.progress)
         status = findViewById(R.id.status)
-        btnStart = findViewById(R.id.btnStart)
-        btnTextMode = findViewById(R.id.btnTextMode)
+        filePath = findViewById(R.id.filePath)
 
-        // --- 真终端 ---
+        // ---- 终端 ----
         renderer = TerminalRenderer(
             ctx = this,
             onInput = { s -> SessionService.session?.write(s) },
@@ -65,20 +87,17 @@ class MainActivity : Activity() {
             }
         )
 
-        // --- 按钮 ---
-        btnStart.setOnClickListener { start(force = false) }
-        findViewById<Button>(R.id.btnStop).setOnClickListener { stop() }
-        findViewById<Button>(R.id.btnBattery).setOnClickListener { openBatterySettings() }
-        findViewById<Button>(R.id.btnDownloadProot).setOnClickListener { downloadProot() }
-        findViewById<Button>(R.id.btnImportProot).setOnClickListener { pickProot() }
-        findViewById<Button>(R.id.btnReinstall).setOnClickListener { confirmReinstall() }
-        findViewById<Button>(R.id.btnStorage).setOnClickListener { StorageManager.openPermissionSettings(this) }
-        btnTextMode.setOnClickListener { setTextMode(!textMode) }
-        findViewById<Button>(R.id.btnDesktop).setOnClickListener { desktopMenu() }
-        findViewById<Button>(R.id.btnSend).setOnClickListener { send() }
-        input.setOnEditorActionListener { _, _, _ -> send(); true }
+        // ---- 文件管理 ----
+        browser = FileBrowser(this, findViewById(R.id.fileList), filePath) { s -> status.text = s }
 
-        // --- 输出通道 ---
+        // ---- 交互 ----
+        findViewById<TextView>(R.id.btnMenu).setOnClickListener { setDrawer(!drawerOpen) }
+        drawerMask.setOnClickListener { setDrawer(false) }
+        findViewById<TextView>(R.id.btnSend).setOnClickListener { send() }
+        input.setOnEditorActionListener { _, _, _ -> send(); true }
+        buildDrawer()
+
+        // ---- 服务回调 ----
         SessionService.rawOutputSink = { b -> handler.post { renderer.feed(b) } }
         SessionService.outputSink = { s -> handler.post { onTextChunk(s) } }
         SessionService.exitSink = { c ->
@@ -87,25 +106,137 @@ class MainActivity : Activity() {
         SessionService.progressSink = { st -> handler.post { onProgress(st) } }
         SessionService.startedSink = { handler.post { if (!textMode) renderer.fit() } }
 
-        // --- 权限 ---
         StorageManager.requestLegacyIfNeeded(this)
         if (Build.VERSION.SDK_INT >= 33 && applicationInfo.targetSdkVersion >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-        }
+        ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
 
         refreshStatus()
         appendSystemInfo()
     }
 
+    // ==================== 侧边栏 ====================
+
+    private fun buildDrawer() {
+        val groups = listOf(
+            Group("会话", listOf(
+                Entry("▶", "启动 Linux", "缺什么自动补，已有系统直接复用") { start(false) },
+                Entry("■", "停止会话", "回收进程组") { stop() },
+                Entry("⟳", "重装 rootfs", "只换系统，home 里的代码不丢") { confirmReinstall() },
+            )),
+            Group("环境与下载", listOf(
+                Entry("⬇", "下载 proot", "175 KB，先测速再选源") { downloadProot() },
+                Entry("📥", "导入 proot", "选已下好的 .tar.gz 整包") { pickProot() },
+                Entry("🌐", "系统镜像测速", "rootfs 直链延迟 / 网速") {
+                    MirrorPicker.show(this, MirrorKind.ROOTFS) { p ->
+                        appendSystem("[✓] 系统源已设为：${p.label}\n"); refreshStatus()
+                    }
+                },
+                Entry("🌐", "proot 镜像测速", "含 GitHub 官方主站") {
+                    MirrorPicker.show(this, MirrorKind.PROOT) { p ->
+                        appendSystem("[✓] proot 源已设为：${p.label}\n"); refreshStatus()
+                    }
+                },
+                Entry("💾", "存储权限", "开「所有文件访问权限」，卸载不丢") {
+                    StorageManager.openPermissionSettings(this)
+                },
+            )),
+            Group("视图", listOf(
+                Entry("▤", "终端", "xterm.js · 颜色 / vim 全屏") { showPanel(files = false) },
+                Entry("📁", "文件管理", "/sdcard/PocketVM · 右侧浏览") { showPanel(files = true) },
+                Entry("🅣", "文本模式", "ANSI 过滤，WebView 异常时兜底") { setTextMode(!textMode) },
+            )),
+            Group("桌面 / VNC", listOf(
+                Entry("🖥", "启动 VNC 桌面", "Xfce + TigerVNC :1") {
+                    sendCmd("bash /mnt/host/config/start-desktop.sh")
+                },
+                Entry("📡", "连接 RVNC", "没装就跳下载页") {
+                    VncClientHelper.openOrPrompt(this) { showVncInfo() }
+                },
+                Entry("⏹", "停止桌面 :1", "vncserver -kill :1") {
+                    sendCmd("vncserver -kill :1")
+                },
+                Entry("ℹ", "连接参数", "127.0.0.1:5901 · 无密码") { showVncInfo() },
+            )),
+            Group("工具", listOf(
+                Entry("🔋", "保活设置", "关电池优化 / 开自启动") { openBatterySettings() },
+                Entry("🔍", "设备自检", "Android / 内核 / 页大小 / RVNC") { deviceInfo() },
+                Entry("❓", "关于", "版本与目录说明") { about() },
+            )),
+        )
+
+        groups.forEach { g ->
+            menuList.addView(TextView(this).apply {
+                text = g.name
+                textSize = 11f
+                setTextColor(Color.parseColor("#6E8296"))
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(12, 18, 0, 6)
+            })
+            g.entries.forEach { e -> menuList.addView(menuRow(e)) }
+        }
+    }
+
+    private fun menuRow(e: Entry): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(10, 12, 10, 12)
+        background = this@MainActivity.getDrawable(R.drawable.bg_item)
+        setOnClickListener { setDrawer(false); handler.postDelayed({ e.run() }, 180) }
+
+        addView(TextView(this@MainActivity).apply {
+            text = e.icon
+            textSize = 19f
+            setTextColor(Color.parseColor("#7BD8C0"))
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(38, LinearLayout.LayoutParams.WRAP_CONTENT)
+        })
+        val texts = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+        texts.addView(TextView(this@MainActivity).apply {
+            text = e.title
+            textSize = 14f
+            setTextColor(Color.parseColor("#E4EDF6"))
+        })
+        texts.addView(TextView(this@MainActivity).apply {
+            text = e.sub
+            textSize = 10f
+            setTextColor(Color.parseColor("#728699"))
+        })
+        addView(texts, LinearLayout.LayoutParams(0,
+            LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+    }
+
+    private fun setDrawer(open: Boolean) {
+        drawerOpen = open
+        drawerMask.visibility = if (open) View.VISIBLE else View.GONE
+        val x = if (open) 0f else -300f * resources.displayMetrics.density
+        drawer.animate().translationX(x).setDuration(220).start()
+    }
+
+    private fun showPanel(files: Boolean) {
+        termPanel.visibility = if (files) View.GONE else View.VISIBLE
+        filePanel.visibility = if (files) View.VISIBLE else View.GONE
+        subtitle.text = if (files) "文件管理 · /sdcard/PocketVM" else "Linux 容器 · xterm.js"
+        if (files) browser.show() else if (!textMode) renderer.fit()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (drawerOpen) { setDrawer(false); return }
+        @Suppress("DEPRECATION")
+        super.onBackPressed()
+    }
+
+    // ==================== 终端输出 ====================
+
     private fun appendSystemInfo() {
         if (infoShown) return
         infoShown = true
-        val info = "PocketVM 0.1 · xterm.js 终端\r\n" +
+        val info = "PocketVM 0.1.3 · xterm.js 终端\r\n" +
             "rootfs: ${RootfsSource.DISTRO_LABEL}\r\n" +
-            "proot : ${ProotSource.MIRRORS[0] + ProotSource.FILE}\r\n" +
-            "共享目录: /sdcard/PocketVM （home 绑定为 /root，卸载不丢）\r\n\r\n"
+            "系统源: ${DownloadPrefs.currentLabel(this, MirrorKind.ROOTFS)}\r\n" +
+            "proot : ${DownloadPrefs.currentLabel(this, MirrorKind.PROOT)}\r\n" +
+            "共享目录: /sdcard/PocketVM （☰ 侧栏 → 文件管理）\r\n\r\n"
         renderer.feed(info.toByteArray(Charsets.UTF_8))
         ansi.feed(info)
         if (textMode) textOutput.text = ansi.snapshot()
@@ -117,31 +248,34 @@ class MainActivity : Activity() {
     }
 
     private fun appendSystem(s: String) {
-        ansi.feed(s.replace("\n", "\r\n"))
+        val line = s.replace("\n", "\r\n")
+        ansi.feed(line)
         if (textMode) textOutput.text = ansi.snapshot()
-        else renderer.feed(s.replace("\n", "\r\n").toByteArray(Charsets.UTF_8))
+        else renderer.feed(line.toByteArray(Charsets.UTF_8))
     }
 
     private fun setTextMode(on: Boolean) {
         textMode = on
         renderer.view.visibility = if (on) View.GONE else View.VISIBLE
-        btnTextMode.text = if (on) "终端模式" else "文本模式"
+        subtitle.text = if (on) "文本模式 · ANSI 已过滤" else "Linux 容器 · xterm.js"
         if (on) {
             textOutput.text = ansi.snapshot()
-            status.text = "纯文本模式（ANSI 已过滤，缓存 ${ansi.snapshot().length} 字符）"
+            status.text = "纯文本模式（缓存 ${ansi.snapshot().length} 字符）"
         } else {
             renderer.fit()
-            status.text = "xterm.js 终端（颜色/光标/vim 正常）"
+            status.text = "xterm.js 终端（颜色 / 光标 / vim 正常）"
         }
     }
 
     private fun refreshStatus() {
         val mgr = RootfsManager(this)
-        val rootfsTag = if (mgr.isInstalled()) "系统 ✓" else "系统 ✗ 待下载"
-        val prootTag = ProotInstaller.statusText(this)
-        status.text = "$rootfsTag · $prootTag · ${StorageManager.statusText(this)}"
-        btnStart.text = if (mgr.isInstalled()) "启动 Linux" else "下载并启动"
-        progress.visibility = View.GONE
+        val sys = if (mgr.isInstalled()) "系统✓" else "系统✗"
+        val p = if (ProotInstaller.isInstalled(this)) "proot✓" else "proot✗"
+        val net = "源:" + DownloadPrefs.currentLabel(this, MirrorKind.ROOTFS)
+        val short = "$sys · $p · $net"
+        status.text = short + " · " + StorageManager.statusText(this)
+        chipStatus.text = "● " + short
+        drawerState.text = "● " + short
     }
 
     private fun onProgress(st: RootfsDownloader.Status) {
@@ -153,27 +287,42 @@ class MainActivity : Activity() {
             is RootfsDownloader.Status.Progress -> {
                 progress.visibility = View.VISIBLE
                 val total = if (st.total > 0) st.total else RootfsSource.KNOWN_SIZE
-                val pct = (st.done * 100 / total).toInt().coerceIn(0, 100)
-                progress.max = 100
-                progress.progress = pct
-                val doneMib = "%.1f".format(st.done / 1048576.0)
-                val totalMib = "%.1f".format(total / 1048576.0)
-                status.text = "下载中 $pct% · $doneMib / $totalMib MiB（可断点续传）"
+                progress.progress = (st.done * 100 / total).toInt().coerceIn(0, 100)
+                status.text = "下载中 ${progress.progress}% · %.1f / %.1f MiB".format(
+                    st.done / 1048576.0, total / 1048576.0)
             }
             RootfsDownloader.Status.Done -> {
-                status.text = "下载完成，正在解包…"
-                progress.visibility = View.GONE
+                status.text = "下载完成，正在解包…"; progress.visibility = View.GONE
             }
             is RootfsDownloader.Status.Failed -> {
-                status.text = "失败：${st.reason}"
-                progress.visibility = View.GONE
+                status.text = "失败：${st.reason}"; progress.visibility = View.GONE
             }
         }
     }
 
-    private fun start(force: Boolean) {
-        if (force) appendSystem("[强制重装 rootfs]\n")
-        else appendSystem("[准备 Linux 环境…]\n")
+    // ==================== 启动 / 下载 ====================
+
+    /** 缺哪个源就为哪个弹一次测速窗，选完再继续 */
+    private fun ensureMirror(kind: MirrorKind, need: Boolean, next: () -> Unit) {
+        if (!need || DownloadPrefs.getBase(this, kind) != null) { next(); return }
+        appendSystem("[请先为 ${MirrorCatalog.labelOf(kind)} 选一个下载源]\n")
+        MirrorPicker.show(this, kind) { p ->
+            appendSystem("[✓] 已选 ${p.label}：${p.base}\n")
+            refreshStatus()
+            next()
+        }
+    }
+
+    private fun start(force: Boolean = false) {
+        val needRootfs = force || !RootfsManager(this).isInstalled()
+        val needProot = !ProotInstaller.isInstalled(this)
+        ensureMirror(MirrorKind.ROOTFS, needRootfs) {
+            ensureMirror(MirrorKind.PROOT, needProot) { doStart(force) }
+        }
+    }
+
+    private fun doStart(force: Boolean) {
+        if (force) appendSystem("[强制重装 rootfs]\n") else appendSystem("[准备 Linux 环境…]\n")
         val i = Intent(this, SessionService::class.java)
             .setAction(SessionService.ACTION_INIT)
             .putExtra(SessionService.EXTRA_FORCE, force)
@@ -185,8 +334,7 @@ class MainActivity : Activity() {
             .setTitle("重装 rootfs")
             .setMessage("只替换系统本体，/sdcard/PocketVM/home 里写的代码、.bashrc、git 仓库全部保留。\n确认继续？")
             .setPositiveButton("重装") { _, _ -> ansi.clear(); renderer.clear(); start(force = true) }
-            .setNegativeButton("取消", null)
-            .show()
+            .setNegativeButton("取消", null).show()
     }
 
     private fun stop() {
@@ -194,8 +342,14 @@ class MainActivity : Activity() {
         refreshStatus()
     }
 
-    /** 一键：直链下载 175 KB 整包 → SHA-256 校验 → 解包 → 装 proot + loader */
     private fun downloadProot() {
+        MirrorPicker.show(this, MirrorKind.PROOT) { p ->
+            appendSystem("[✓] proot 源：${p.label}\n")
+            doDownloadProot()
+        }
+    }
+
+    private fun doDownloadProot() {
         appendSystem("[下载 proot 整包…]\n")
         Thread {
             fun say(s: String) = handler.post { status.text = s; appendSystem("[i] $s\n") }
@@ -204,25 +358,18 @@ class MainActivity : Activity() {
                 say("校验通过，正在解包安装…")
                 val msg = ProotInstaller.installFromTarGz(this, tarGz).getOrThrow()
                 handler.post {
-                    appendSystem("[✓] $msg\n")
-                    appendSystem("现在点「启动 Linux」即可。\n")
-                    refreshStatus()
+                    appendSystem("[✓] $msg\n现在点「启动 Linux」即可。\n"); refreshStatus()
                 }
             } catch (e: Exception) {
-                handler.post {
-                    appendSystem("[✗] 安装失败：${e.message}\n")
-                    refreshStatus()
-                }
+                handler.post { appendSystem("[✗] 安装失败：${e.message}\n"); refreshStatus() }
             }
         }.apply { name = "pocketvm-proot"; isDaemon = true; start() }
     }
 
-    /** 文件选择器：整包优先 */
     private fun pickProot() {
         appendSystem("[选择已下载的 ${ProotSource.FILE} 整包…]\n")
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "*/*"
+            addCategory(Intent.CATEGORY_OPENABLE); type = "*/*"
         }
         try { startActivityForResult(i, ProotInstaller.REQUEST_CODE) }
         catch (e: Exception) { appendSystem("[打不开文件选择器] ${e.message}\n") }
@@ -239,69 +386,50 @@ class MainActivity : Activity() {
         )
     }
 
-    // ---------------- 桌面 / VNC ----------------
+    // ==================== VNC / 工具 ====================
 
-    private fun desktopMenu() {
-        val items = arrayOf(
-            "启动 VNC 桌面服务（首次约 300 MB）",
-            "打开 RVNC / VNC 客户端",
-            "查看连接参数",
-            "停止桌面 :1",
-        )
-        AlertDialog.Builder(this).setTitle("桌面 / VNC").setItems(items) { _, which ->
-            when (which) {
-                0 -> sendDesktopCommand("bash /mnt/host/config/start-desktop.sh")
-                1 -> openVncClient()
-                2 -> showVncInfo()
-                3 -> sendDesktopCommand("vncserver -kill :1")
-            }
-        }.show()
-    }
-
-    private fun sendDesktopCommand(cmd: String) {
+    private fun sendCmd(cmd: String) {
         val s = SessionService.session
-        if (s == null) {
-            appendSystem("[请先点「启动 Linux」开一个会话]\n")
-            return
-        }
-        s.write(cmd + "\n")
-        appendSystem("[已发送] $cmd\n")
+        if (s == null) appendSystem("[请先点「启动 Linux」开一个会话]\n")
+        else { s.write(cmd + "\n"); appendSystem("[已发送] $cmd\n") }
     }
 
     private fun showVncInfo() {
         AlertDialog.Builder(this)
             .setTitle("VNC 连接参数")
-            .setMessage(
-                "地址：127.0.0.1:5901\n" +
-                "密码：无（仅监听 127.0.0.1，局域网不可达）\n" +
-                "分辨率：1280x720（改脚本 GEOM 变量）\n" +
-                "桌面：Xfce（轻量可设 DESKTOP=minimal）\n\n" +
-                "脚本位置（可在手机文件管理器里直接改）：\n" +
-                "/sdcard/PocketVM/config/start-desktop.sh\n\n" +
-                "容器里对应 /mnt/host/config/start-desktop.sh"
-            )
-            .setPositiveButton("知道了", null)
-            .show()
+            .setMessage(VncClientHelper.CONNECTION_INFO)
+            .setPositiveButton("知道了", null).show()
     }
 
-    private fun openVncClient() {
-        // 先试 vnc:// scheme，再按常见 VNC 客户端包名拉起
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("vnc://127.0.0.1:5901")))
-            return
-        } catch (_: Exception) { }
-        for (pkg in listOf(
-            "com.realvnc.viewer.android",      // RealVNC Viewer
-            "com.iiordanov.bVNC",              // bVNC
-            "com.iiordanov.freebVNC",
-            "com.iiordanov.aRDP",
-        )) {
-            packageManager.getLaunchIntentForPackage(pkg)?.let {
-                try { startActivity(it); showVncInfo(); return } catch (_: Exception) { }
-            }
-        }
-        appendSystem("[没找到 VNC 客户端] 请装 RVNC / bVNC，手动新建连接 127.0.0.1:5901（无密码）\n")
-        showVncInfo()
+    private fun deviceInfo() {
+        val page = try {
+            android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE).toString()
+        } catch (_: Exception) { "未知" }
+        val rvnc = if (VncClientHelper.isInstalled(this)) "已安装" else "未安装（可跳下载页）"
+        val kvm = if (File("/dev/kvm").exists()) "存在" else "无"
+        AlertDialog.Builder(this)
+            .setTitle("设备自检")
+            .setMessage(
+                "Android ${Build.VERSION.RELEASE} / SDK ${Build.VERSION.SDK_INT}\n" +
+                "ABI: ${Build.SUPPORTED_ABIS.joinToString()}\n" +
+                "内核页大小: $page ${if (page == "16384") "（16KB 页）" else ""}\n" +
+                "/dev/kvm: $kvm\n" +
+                "RVNC: $rvnc\n" +
+                "共享目录: ${StorageManager.resolve(this).absolutePath}\n" +
+                "公共存储: ${if (StorageManager.isPublic(this)) "可用" else "未授权（数据仍会丢）"}")
+            .setPositiveButton("知道了", null).show()
+    }
+
+    private fun about() {
+        AlertDialog.Builder(this)
+            .setTitle("关于 PocketVM")
+            .setMessage(
+                "自研 Android Linux 容器：PTY + PRoot + Ubuntu ARM64。\n\n" +
+                "左侧抽屉是功能，右侧可切到文件管理（/sdcard/PocketVM）。\n" +
+                "下载系统 / proot 前会先测各镜像延迟与网速，含官方主站。\n" +
+                "桌面走 TigerVNC，RVNC 未安装时会跳下载页。\n\n" +
+                "源码：whr0115/PocketVM（private）")
+            .setPositiveButton("关闭", null).show()
     }
 
     private fun send() {
@@ -311,22 +439,21 @@ class MainActivity : Activity() {
         if (s == null) appendSystem("[未启动会话]\n") else s.write(text + "\n")
     }
 
-    /** 小米/荣耀：省电策略「无限制」 + 自启动 + 最近任务加锁 */
     private fun openBatterySettings() {
         try {
-            startActivity(
-                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-                    .setData(Uri.parse("package:$packageName"))
-            )
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                .setData(android.net.Uri.parse("package:$packageName")))
         } catch (_: Exception) {
-            startActivity(
-                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                    .setData(Uri.parse("package:$packageName"))
-            )
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                .setData(android.net.Uri.parse("package:$packageName")))
         }
     }
 
-    override fun onResume() { super.onResume(); refreshStatus(); if (!textMode) renderer.fit() }
+    override fun onResume() {
+        super.onResume()
+        refreshStatus()
+        if (!textMode && filePanel.visibility != View.VISIBLE) renderer.fit()
+    }
 
     override fun onDestroy() {
         SessionService.outputSink = null

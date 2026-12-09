@@ -48,9 +48,11 @@ object ProotInstaller {
         }
 
         var lastError = "未知错误"
-        for ((i, base) in ProotSource.MIRRORS.withIndex()) {
+        // 用户在测速弹窗里选的源排第一，其余仍作为 fallback
+        val mirrors = DownloadPrefs.orderedBases(ctx, MirrorKind.PROOT)
+        for ((i, base) in mirrors.withIndex()) {
             try {
-                emit("镜像 ${i + 1}/${ProotSource.MIRRORS.size} · ${ProotSource.FILE}")
+                emit("镜像 ${i + 1}/${mirrors.size} · ${ProotSource.FILE}")
                 val conn = (URL(base + ProotSource.FILE).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 15_000
                     readTimeout = 30_000

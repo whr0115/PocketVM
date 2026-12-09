@@ -138,8 +138,11 @@ App 本身（UI、会话调度、PTY、前台服务、Profile 管理、rootfs �
 3. `apt update` 能真正跑完（不再反复 `Ign: ports.ubuntu.com`）→ 装好 `build-essential git vim python3`
 4. `vim` 能进全屏编辑、中文不碎（说明 xterm.js + PTY + `TIOCSWINSZ` 都通了）
 5. 在 `/root` 里 `echo hi > a.txt` → 卸载 APK → 重装 → 点「启动 Linux」→ `cat /root/a.txt` 还在
-6. 点「桌面 / VNC」起服务 → RVNC 连 `127.0.0.1:5901` 看到 Xfce 桌面
+6. 点「桌面 / VNC」起服务 → RVNC 连 `127.0.0.1:5901` 看到 Xfce 桌面；没装 RVNC 时会跳下载页
 7. 切后台 10 分钟回来会话还在；点「停止」进程组被干净回收
+8. ☰ 打开侧栏 → 点「文件管理」→ 能进 `home/`、能预览 `config/start-desktop.sh`
+9. 清掉 App 数据后首次点「启动 Linux」→ 先弹系统源测速窗（显示延迟 / MB/s、不可用源标 ✗）→ 再弹 proot 源窗 → 选完才开始下载；开代理的人选官方主站也能保存
+10. 侧栏「系统镜像测速」可随时重测改选，下载日志里打印的确实是选中的那个源
 
 ## 3. 目录结构
 
@@ -158,6 +161,10 @@ PocketVM/
 │   ├── PtyBridge.kt                   # JNI 封装 + 原始字节通道
 │   ├── TerminalRenderer.kt            # WebView + xterm.js 渲染 / AnsiFilter 文本降级
 │   ├── StorageManager.kt              # /sdcard/PocketVM 权限与目录骨架
+│   ├── DownloadPrefs.kt               # MirrorCatalog / MirrorBench / 用户选源持久化
+│   ├── MirrorPicker.kt                # 下载前测速弹窗（含官方主站）
+│   ├── FileBrowser.kt                 # 右侧文件管理（含快捷跳转与文本预览）
+│   ├── VncClientHelper.kt             # RVNC 检测 + 未安装跳下载页
 │   ├── EngineBackend.kt               # 引擎抽象（Linux / Windows 双 Profile 预留）
 │   ├── ProotLinuxBackend.kt           # 拼 proot 命令 + 挂载 home/shared/host
 │   ├── RootfsSource.kt / RootfsDownloader.kt
@@ -177,22 +184,24 @@ PocketVM/
 
 用的是 **Ubuntu 官方 `ubuntu-base`**：给容器 / chroot 准备的最小 rootfs，ARM64，**tar.gz**（所以复用自研解包器，不用额外引 xz 库），压缩后 **27,660,560 字节（26.4 MiB）**，解包后约 **72 MiB**。
 
-**主直链（上海交大镜像，实测 200）：**
+**主直链（腾讯云，2026-12-09 实测最优）：**
 ```
-https://mirror.sjtu.edu.cn/ubuntu-cdimage/ubuntu-base/releases/22.04/release/ubuntu-base-22.04-base-arm64.tar.gz
+https://mirrors.cloud.tencent.com/ubuntu-cdimage/ubuntu-base/releases/22.04/release/ubuntu-base-22.04-base-arm64.tar.gz
 ```
+完整 27,660,560 字节、gzip 魔数正常、SHA-256 与官方 `SHA256SUMS` 完全一致，`SHA256SUMS` 本身也能读到。
 
-**备用直链（清华 TUNA）：**
-```
-https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cdimage/ubuntu-base/releases/22.04/release/ubuntu-base-22.04-base-arm64.tar.gz
-```
+**其它候选（App 内「镜像测速」会逐个列出并真实测速）：**
 
-**校验文件**（两个镜像内容一致）：
-```
-https://mirror.sjtu.edu.cn/ubuntu-cdimage/ubuntu-base/releases/22.04/release/SHA256SUMS
-```
+| 源 | 地址 | 实测状态 |
+|---|---|---|
+| 上海交大 SJTU | `https://mirror.sjtu.edu.cn/ubuntu-cdimage/ubuntu-base/releases/22.04/release/` | 可用过，偶发返回 200 的 HTML 反爬页 |
+| 清华 TUNA | `https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cdimage/ubuntu-base/releases/22.04/release/` | 该路径常 403 |
+| 中科大 USTC | `https://mirrors.ustc.edu.cn/ubuntu-cdimage/ubuntu-base/releases/22.04/release/` | 该路径常 403 |
+| **Ubuntu 官方主站** | `https://cdimage.ubuntu.com/ubuntu-base/releases/22.04/release/` | 国内常 403，**开代理时可选** |
 
-实测值（2026-12-08，27,660,560 字节）：
+> 所有源都不是网盘，是 HTTPS 直链、支持 Range 断点续传。测速弹窗会同时校验 HTTP 状态、`Content-Type` 和 gzip 魔数 —— 返回网页冒充镜像的会被标成「不可用」，不会骗你。
+
+校验值（27,660,560 字节）：
 ```
 6dd67ec02fdc64b5bba4125066462d01e66a2ae14c4c9e571541fba617d7e721 *ubuntu-base-22.04-base-arm64.tar.gz
 ```
@@ -200,11 +209,9 @@ https://mirror.sjtu.edu.cn/ubuntu-cdimage/ubuntu-base/releases/22.04/release/SHA
 想锁死版本、校验值永不变，用固定 point release（同目录）：
 `ubuntu-base-22.04.5-base-arm64.tar.gz` → `075d4abd2817a5023ab0a82f5cb314c5ec0aa64a9c0b40fd3154ca3bfdae979f`
 
-> 官方源 `cdimage.ubuntu.com/ubuntu-base/releases/22.04/release/` 在部分网络下会 403，代码里放在 fallback 最后一位。国内优先走 SJTU / TUNA，都是教育网直链，**不是网盘、不限速、支持 Range 断点续传**。
-
-`RootfsSource.kt` 里集中配了镜像列表、文件名与兜底校验值；`RootfsDownloader.kt` 会：
+`RootfsSource.kt` 存文件名与兜底校验值；**实际用哪个源由 `DownloadPrefs` / `MirrorCatalog` 决定**（见 4.12，下载前先测速让用户挑）。`RootfsDownloader.kt` 会：
 1. 先 GET `SHA256SUMS` 拿当前校验值（拿不到才用内置值）
-2. 依次试 SJTU → TUNA → 官方，任一可用即可
+2. 从「选中源」开始，其余按序 fallback
 3. 带 `Range` 断点续传（`.part` 落盘，中断后重进接着下）
 4. 下完算 SHA-256，不符就删残片换镜像
 5. 交给 `RootfsManager` 解包到 **`/sdcard/PocketVM/rootfs/ubuntu`**（见 4.8，卸载不删），保留 tar 里的 **可执行权限位**（否则 `/bin/bash` 跑不起来），并自动补齐 apt 源 / DNS / CA（见 4.11）
@@ -469,6 +476,70 @@ Android 12 的 Phantom Process Killer 会 SIGKILL 后台子进程（`signal 9`�
 ```bash
 apt update && apt install -y build-essential git vim neovim python3 cmake tmux
 ```
+
+### 4.12 ZeroTermux 式界面：左侧功能 / 右侧文件，下载前测速选源
+
+#### 布局
+
+按 ZeroTermux 的路子重做了：
+
+- **顶栏**：☰ 汉堡 + 标题 + 状态 chip（`系统✓ · proot✓ · 源:腾讯云镜像`）
+- **左侧抽屉**（292dp，滑动 + 半透明遮罩）：分「会话 / 环境与下载 / 视图 / 桌面 VNC / 工具」五组，每项带图标、标题、副说明，圆角按压效果。原来的九宫格按钮全搬进去了
+- **右侧主区**：`终端` 与 `文件管理` 二选一
+  - 终端 = 本地 xterm.js（黑底、颜色、vim 全屏）
+  - 文件管理 = 浏览 `/sdcard/PocketVM`，顶部快捷跳 `home / shared / config / downloads`，目录可层层进，文本文件（`.txt/.list/.sh/.json/.md`）直接弹窗预览
+- **配色**：深色 `#0E1116 / #161C25 / #1B2430`，青绿强调色 `#7BD8C0`，圆角卡片与 chip。纯原生 View + drawable XML，**没有引入 Material / 任何第三方 UI 库**
+
+#### 下载前：先弹窗测速，再让用户挑
+
+点「启动 Linux」或「下载 proot」，只要对应资源还没装过、且没选过源，就会先弹 **「选择下载源」**：
+
+1. 列出全部候选（含**官方主站**，给开代理的人）
+2. 并发测每个源：
+   - `Range: bytes=0-0` 量 DNS+TLS+首字节延迟
+   - 再拉前 256 KiB 量吞吐（只读这么多就断开，不会真下 26 MiB）
+   - 校验 `Content-Type` 与 gzip 魔数 —— **返回 HTML 反爬页的会标「不可用」**，不会误判
+3. 每行显示 `✓ 38 ms · 2.40 MB/s` 或 `✗ 返回网页（反爬）`
+4. 测完自动勾最快的可用源；也可自己点、「重新测速」
+5. 选中的源存进 `SharedPreferences`，下载器把它排第一、其余仍作 fallback
+
+系统源和 proot 源**各弹一次**，因为它们是不同站点。侧栏里还有「系统镜像测速 / proot 镜像测速」两个独立入口，随时改，不自动下载。
+
+> 2026-12-09 实测：腾讯云镜像完整可用（SHA-256 一致）；SJTU 偶发返回 HTML；TUNA / USTC / 官方 cdimage 的这条路径对脚本 403。所以默认推荐腾讯云，有代理的用户可以选官方主站。
+
+#### RVNC：没装就跳下载页
+
+「连接 RVNC」会先查 `com.realvnc.viewer.android`：
+
+- **已装** → 直接拉起，并弹 `127.0.0.1:5901 / 无密码`
+- **没装** → 弹「未检测到 RVNC」，点「去下载 RealVNC Viewer」依次尝试
+  `market://details?id=…` → `play.google.com/store/apps/details?id=…` → `realvnc.com/en/connect/download/viewer/`，
+  都打不开就把三个地址复制到剪贴板；另给「备用客户端 bVNC」「复制地址」「查看连接参数」
+
+不再像旧版那样静默退回别的客户端，让人不知道该装什么。
+
+### 4.13 ZeroTermux 的「引擎包」是干什么的
+
+下载站 `od.ixcmstudio.cn/repository/main/ZeroTermux/` 里，和主程序并排放着两个 APK：
+
+```
+ZeroTermux-Engine-0.1.20221108.apk
+ZeroTermux-Engine-0.1.20221116.apk
+```
+
+版本号是独立的 `0.1.<日期>` 日期线（主程序是 `0.118.x`），说明它是**单独发版的运行时组件**，不是主程序的另一个版本。
+
+结合仓库里的实际情况可以确定的部分：
+
+- 主程序**本身不含 QEMU 二进制**：源码里检测 `/data/data/com.termux/files/usr/bin/qemu-system-x86_64`，没有就提示 `pkg install qemu-utils qemu-system-*`；Win7/XP 菜单从下载站拉 `windows/win7P.tar.gz`、`windows/winxp.tar.gz` 镜像包
+- 主程序声明 `sharedUserId="com.termux"`，README 明确写「ZeroTermux 签名文件（与 UTermux 共用同一个签名）」——**同签名 + 同 UID 的两个 APK 可以互访私有数据目录**
+- README 还写「X11 aar 通过内部通道实现」（指向 `ZeroTermux-X11-aar` 仓库），说明显示后端也是拆出去的
+
+所以它的作用是：**把 QEMU 模拟器（以及配套 BIOS/固件/依赖库，可能还有 X11 显示后端）单独打成一个 APK，和主程序同签名同 UID 安装，主程序通过它拿到 native 可执行文件和资源，用来跑 Win10/7/XP 那套整机模拟**。拆开的原因很实际：QEMU 体积大、更新节奏和主程序不同、且 Android 对 APK 内 native 二进制的加载/执行位置有 W^X 限制，单独放一个 APK 更好管理。
+
+⚠️ **诚实标注**：下载站对脚本请求返回 403，这次**没能把这个 Engine APK 下下来解包验证**，上面是基于文件名、版本号、仓库源码与 README 的推断，不是拆包实证。如果你能把它下载下来给我（或者贴一下 `lib/arm64-v8a/` 的文件清单），我可以给你一个确定结论。
+
+对 PocketVM 的意义：**我们不需要它**。第一版走 PRoot 同架构容器，不模拟 x86；以后真要接完整 Windows 系统，QEMU 应该像 4.2 的 proot 一样做成「直链下载 + 校验 + 装到私有目录」的独立引擎包，而不是塞进主 APK。
 
 ## 5. 后续接 Windows 的预留点
 

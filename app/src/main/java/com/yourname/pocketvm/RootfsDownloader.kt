@@ -49,10 +49,12 @@ class RootfsDownloader(private val ctx: Context) {
         }
 
         var lastError: String = "未知错误"
-        for ((i, base) in RootfsSource.MIRRORS.withIndex()) {
+        // 用户在「镜像测速」弹窗里选的源排第一，其余仍作为 fallback 保留
+        val mirrors = DownloadPrefs.orderedBases(ctx, MirrorKind.ROOTFS)
+        for ((i, base) in mirrors.withIndex()) {
             if (cancelled) throw InterruptedException("已取消")
             try {
-                emit(Status.Message("镜像 ${i + 1}/${RootfsSource.MIRRORS.size}：${hostOf(base)}"))
+                emit(Status.Message("镜像 ${i + 1}/${mirrors.size}：${hostOf(base)}"))
                 val expected = expectedSha(base)
                 val file = fetchOne(base, expected, emit)
                 val mib = "%.1f".format(file.length() / 1048576.0)

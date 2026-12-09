@@ -11,7 +11,6 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
-import java.io.File
 
 /**
  * 前台服务 + WakeLock。下载、解压、会话都放在这里，切到后台也不会被
@@ -103,7 +102,8 @@ class SessionService : Service() {
                     say("[内置模式] 完成")
                 } else {
                     say("[下载模式] ${RootfsSource.DISTRO_LABEL}")
-                    say("镜像直链：${RootfsSource.MIRRORS[0] + RootfsSource.FILE}")
+                    say("已选源：${DownloadPrefs.currentLabel(this@SessionService, MirrorKind.ROOTFS)}")
+                    say("镜像直链：${DownloadPrefs.orderedBases(this@SessionService, MirrorKind.ROOTFS).first() + RootfsSource.FILE}")
                     val dl = RootfsDownloader(this).also { downloader = it }
                     val tarGz = dl.download(force) { emit(it) }
                     say("[下载完成] 校验通过，开始解包…")
