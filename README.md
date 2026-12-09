@@ -143,6 +143,7 @@ App 本身（UI、会话调度、PTY、前台服务、Profile 管理、rootfs �
 8. ☰ 打开侧栏 → 点「文件管理」→ 能进 `home/`、能预览 `config/start-desktop.sh`
 9. 清掉 App 数据后首次点「启动 Linux」→ 先弹系统源测速窗（显示延迟 / MB/s、不可用源标 ✗）→ 再弹 proot 源窗 → 选完才开始下载；开代理的人选官方主站也能保存
 10. 侧栏「系统镜像测速」可随时重测改选，下载日志里打印的确实是选中的那个源
+11. 进 `vim` 后点底栏 `ESC` 能退回普通模式；点 `CTRL` 再点 `C` 能发 `\u0003` 中断；`↑` 能翻历史；侧栏可把整条键盘隐藏
 
 ## 3. 目录结构
 
@@ -165,6 +166,7 @@ PocketVM/
 │   ├── MirrorPicker.kt                # 下载前测速弹窗（含官方主站）
 │   ├── FileBrowser.kt                 # 右侧文件管理（含快捷跳转与文本预览）
 │   ├── VncClientHelper.kt             # RVNC 检测 + 未安装跳下载页
+│   ├── ExtraKeyBar.kt                 # 多功能键盘（ESC/TAB/Ctrl/Alt/方向键/F1-F6）
 │   ├── EngineBackend.kt               # 引擎抽象（Linux / Windows 双 Profile 预留）
 │   ├── ProotLinuxBackend.kt           # 拼 proot 命令 + 挂载 home/shared/host
 │   ├── RootfsSource.kt / RootfsDownloader.kt
@@ -486,7 +488,7 @@ apt update && apt install -y build-essential git vim neovim python3 cmake tmux
 - **顶栏**：☰ 汉堡 + 标题 + 状态 chip（`系统✓ · proot✓ · 源:腾讯云镜像`）
 - **左侧抽屉**（292dp，滑动 + 半透明遮罩）：分「会话 / 环境与下载 / 视图 / 桌面 VNC / 工具」五组，每项带图标、标题、副说明，圆角按压效果。原来的九宫格按钮全搬进去了
 - **右侧主区**：`终端` 与 `文件管理` 二选一
-  - 终端 = 本地 xterm.js（黑底、颜色、vim 全屏）
+  - 终端 = 本地 xterm.js（黑底、颜色、vim 全屏），**底部一条多功能键盘**：ESC / TAB / ⏎ / ←↑↓→ / HOME / END / PGUP / PGDN / F1-F6 / 常用符号，CTRL 与 ALT 是粘滞键（点一下高亮，再按字符自动发控制码或 ESC 前缀，用完复位）。侧栏「视图 → 多功能键盘」可显示/隐藏
   - 文件管理 = 浏览 `/sdcard/PocketVM`，顶部快捷跳 `home / shared / config / downloads`，目录可层层进，文本文件（`.txt/.list/.sh/.json/.md`）直接弹窗预览
 - **配色**：深色 `#0E1116 / #161C25 / #1B2430`，青绿强调色 `#7BD8C0`，圆角卡片与 chip。纯原生 View + drawable XML，**没有引入 Material / 任何第三方 UI 库**
 
@@ -518,28 +520,53 @@ apt update && apt install -y build-essential git vim neovim python3 cmake tmux
 
 不再像旧版那样静默退回别的客户端，让人不知道该装什么。
 
-### 4.13 ZeroTermux 的「引擎包」是干什么的
+### 4.13 ZeroTermux 的「引擎包」到底是什么（源码实证）
 
-下载站 `od.ixcmstudio.cn/repository/main/ZeroTermux/` 里，和主程序并排放着两个 APK：
+**它就是 `hanxinhao000/ZeroCoreManage`**，仓库 README 标题直接写 `# ZeroTermuxEngine`：
 
+> ZeroTermux 集成的核心功能，一般与主 APK 集成在一起需要分开安装，
+> 目的：从代码方便上后期管理
+> 目前主要功能为 [2022/11/7] 1.集成 Vshell 2.集成 多功能键盘
+
+实锤对应关系：
+
+| 证据 | 内容 |
+|---|---|
+| Releases | tag `0.1.20221116`，name `ZeroTermux-Engine-0.1.20221116`，资产 `ZeroTermux-Engine-0.1.20221116.apk` **95,523,353 字节** —— 与下载站里那两个 Engine APK 同名同版本 |
+| 包名 | `com.xinhao.zerocoremanage`（`app/build.gradle` 的 namespace），签名用 `phone.jks / phone1 / 654321 / 123456`，与主 APK 同一把 |
+| native | `native-packages/jniLibs/{arm64-v8a,armeabi-v7a,x86,x86_64}/libvshell-engine.so`，每个 12~16 MB |
+| 固件/镜像 | `assets/` 里 `bios-256k.bin`、`efi-virtio.rom`、`kvmvapic.bin`、`operating-system.iso`、`userdata.qcow2` |
+| 构建体系 | `native-packages/README.md`：「compiling native executables **like QEMU and dependencies**」，`./build-package.sh -a all qemu-system`；`packages/` 下有 qemu-system 的 17 个 Android 补丁（含 `0016-app-jni-shared-library.patch`）、glib / pixman / zlib / libffi |
+| Java 层 | `vshell/VShellManage.java`、`keybord/ExtraKeysView.java` + `KeyBordManage.java`、`filebrowser/`、`zeroeg/ZeroEngineManage.java` |
+| assets 工具 | `filebrowser/linux-{386,amd64,arm64,armv7}.tz`，四个架构的文件管理器 |
+
+所以它是**一整个「ZeroCore 运行时引擎」独立 APK**，不是单一功能：
+
+1. **QEMU 整机模拟**：QEMU 被 NDK 编成 JNI 共享库 `libvshell-engine.so` 随 APK 分发，配 BIOS/virtio 固件和预置 ISO/qcow2 —— 这是 91 MiB 体积的主要来源
+2. **Vshell**：`android-vshell`（ZeroTermux 主仓库 README 的依赖表里列为 `BryleHelll/android-vshell`），负责给出 shell 的 `getEnvironment()` / `getProcessArgs()` / `getDataDirectory()`
+3. **多功能键盘**：`ExtraKeysView`，主 APK 用 `getKeyView()` 反射拿这个 View 直接嵌进终端界面
+4. **文件管理**：四个架构的 `linux-*.tz` + `installFileBrowser()` 释放安装
+
+**主 APK 怎么用它**（`app/src/main/java/com/termux/zerocore/zero/engine/ZeroCoreManage.java`，已在工作区源码里核对）：
+
+```java
+mContext = UUtils.getContext().createPackageContext("com.xinhao.zerocoremanage",
+        Context.CONTEXT_INCLUDE_CODE | Context.CONTEXT_IGNORE_SECURITY);
+ZERO_ENGINE_CLASS = Class.forName("com.xinhao.zerocoremanage.zeroeg.ZeroEngineManage",
+        true, mContext.getClassLoader());
+// 之后全部反射：install / getEnvironment / getProcessArgs /
+// getDataDirectory / getKeyView / initKeyView / installFileBrowser
 ```
-ZeroTermux-Engine-0.1.20221108.apk
-ZeroTermux-Engine-0.1.20221116.apk
-```
 
-版本号是独立的 `0.1.<日期>` 日期线（主程序是 `0.118.x`），说明它是**单独发版的运行时组件**，不是主程序的另一个版本。
+`CONTEXT_INCLUDE_CODE` 能加载另一个 APK 的 dex，前提是**两包同签名**——这比上一版推断的「同 UID 互访私有目录」更精确。菜单里 `X86AlpineDataClickConfig.kt` 先 `getVersionName()` 判断引擎装没装，没装就跳 releases 页；装了走 `ZeroCoreManage.install(handler)`，回调 `INSTALL_COMPLETE` 后 `vShell(getEnvironment(), getProcessArgs())` 拉起。
 
-结合仓库里的实际情况可以确定的部分：
+⚠️ **顺带纠正上一版的两处不准**：
+- 我原先猜「X11 显示后端也在引擎里」——不对，`termux-x11.aar` 在**主 APK 的 `app/libs/`**
+- QEMU 其实有**两条**来源：主 APK 的 `utqemu.sh` / `RunWindowActivity` 走 `pkg install qemu-system-*` 装进 Termux `$PREFIX`；引擎 APK 走自带 `libvshell-engine.so` + BIOS。两条互不冲突，菜单按 `FileIOUtils.isProotQemu()` 分流
 
-- 主程序**本身不含 QEMU 二进制**：源码里检测 `/data/data/com.termux/files/usr/bin/qemu-system-x86_64`，没有就提示 `pkg install qemu-utils qemu-system-*`；Win7/XP 菜单从下载站拉 `windows/win7P.tar.gz`、`windows/winxp.tar.gz` 镜像包
-- 主程序声明 `sharedUserId="com.termux"`，README 明确写「ZeroTermux 签名文件（与 UTermux 共用同一个签名）」——**同签名 + 同 UID 的两个 APK 可以互访私有数据目录**
-- README 还写「X11 aar 通过内部通道实现」（指向 `ZeroTermux-X11-aar` 仓库），说明显示后端也是拆出去的
-
-所以它的作用是：**把 QEMU 模拟器（以及配套 BIOS/固件/依赖库，可能还有 X11 显示后端）单独打成一个 APK，和主程序同签名同 UID 安装，主程序通过它拿到 native 可执行文件和资源，用来跑 Win10/7/XP 那套整机模拟**。拆开的原因很实际：QEMU 体积大、更新节奏和主程序不同、且 Android 对 APK 内 native 二进制的加载/执行位置有 W^X 限制，单独放一个 APK 更好管理。
-
-⚠️ **诚实标注**：下载站对脚本请求返回 403，这次**没能把这个 Engine APK 下下来解包验证**，上面是基于文件名、版本号、仓库源码与 README 的推断，不是拆包实证。如果你能把它下载下来给我（或者贴一下 `lib/arm64-v8a/` 的文件清单），我可以给你一个确定结论。
-
-对 PocketVM 的意义：**我们不需要它**。第一版走 PRoot 同架构容器，不模拟 x86；以后真要接完整 Windows 系统，QEMU 应该像 4.2 的 proot 一样做成「直链下载 + 校验 + 装到私有目录」的独立引擎包，而不是塞进主 APK。
+对 PocketVM 的意义：**不照搬这个 APK 形态**，但把它最实用的两点落地了——
+- 「多功能键盘」已按同样思路做进终端底栏（见 4.12，`ExtraKeyBar.kt`：ESC/TAB/方向键/HOME/END/PGUP/PGDN/F1-F6，CTRL/ALT 粘滞组合），只是自研、不反射别人的 View
+- 「引擎与壳分离」的思路保留在 `EngineBackend`：以后真接完整 Windows，QEMU 应像 4.2 的 proot 一样做成「直链下载 + SHA-256 校验 + 装到私有目录」的独立引擎包，而不是塞进主 APK，也不做成第二个要用户手动装的 APK
 
 ## 5. 后续接 Windows 的预留点
 

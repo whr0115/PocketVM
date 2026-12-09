@@ -41,8 +41,10 @@ class MainActivity : Activity() {
     private lateinit var progress: ProgressBar
     private lateinit var status: TextView
     private lateinit var filePath: TextView
+    private lateinit var keyBarScroll: View
     private lateinit var renderer: TerminalRenderer
     private lateinit var browser: FileBrowser
+    private lateinit var extraKeys: ExtraKeyBar
 
     private val handler = Handler(Looper.getMainLooper())
     private val ansi = AnsiFilter()
@@ -71,6 +73,14 @@ class MainActivity : Activity() {
         progress = findViewById(R.id.progress)
         status = findViewById(R.id.status)
         filePath = findViewById(R.id.filePath)
+        keyBarScroll = findViewById(R.id.keyBarScroll)
+
+        // ---- 多功能键盘 ----
+        extraKeys = ExtraKeyBar(this, findViewById(R.id.keyBar)) { s ->
+            val s0 = SessionService.session
+            if (s0 == null) appendSystem("[请先点「启动 Linux」开一个会话]\n") else s0.write(s)
+        }
+        extraKeys.build()
 
         // ---- 终端 ----
         renderer = TerminalRenderer(
@@ -145,6 +155,7 @@ class MainActivity : Activity() {
                 Entry("▤", "终端", "xterm.js · 颜色 / vim 全屏") { showPanel(files = false) },
                 Entry("📁", "文件管理", "/sdcard/PocketVM · 右侧浏览") { showPanel(files = true) },
                 Entry("🅣", "文本模式", "ANSI 过滤，WebView 异常时兜底") { setTextMode(!textMode) },
+                Entry("⌨", "多功能键盘", "ESC / TAB / Ctrl / Alt / 方向键 · 显示或隐藏") { toggleKeyBar() },
             )),
             Group("桌面 / VNC", listOf(
                 Entry("🖥", "启动 VNC 桌面", "Xfce + TigerVNC :1") {
@@ -204,6 +215,14 @@ class MainActivity : Activity() {
         })
         addView(texts, LinearLayout.LayoutParams(0,
             LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+    }
+
+    private fun toggleKeyBar() {
+        val show = keyBarScroll.visibility != View.VISIBLE
+        keyBarScroll.visibility = if (show) View.VISIBLE else View.GONE
+        if (!show) extraKeys.reset()
+        status.text = if (show)
+            "多功能键盘已显示 · CTRL/ALT 点一下粘滞，再按字符即组合" else "多功能键盘已隐藏"
     }
 
     private fun setDrawer(open: Boolean) {

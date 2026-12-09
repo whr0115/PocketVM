@@ -107,6 +107,20 @@
                         android:textColor="@color/bg_app"
                         android:background="@drawable/bg_chip" />
                 </LinearLayout>
+
+                <!-- 多功能键盘（ZeroTermux 引擎同款）：ESC / TAB / Ctrl / Alt / 方向键 / F1-F6 -->
+                <HorizontalScrollView android:id="@+id/keyBarScroll"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:scrollbars="none"
+                    android:fillViewport="false">
+                    <LinearLayout android:id="@+id/keyBar"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:paddingBottom="2dp" />
+                </HorizontalScrollView>
             </LinearLayout>
 
             <!-- 文件管理面板 -->
