@@ -123,6 +123,19 @@ class MainActivity : Activity() {
 
         refreshStatus()
         appendSystemInfo()
+
+        // 装上 APK 后：连上网 + 给存储权限 → 自动弹一次选源 → 其余全自动装完
+        handler.postDelayed({ BootstrapManager.maybeAutoStart(this, ::refreshStatus) }, 900)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        refreshStatus()
+        if (grantResults.any { it == PackageManager.PERMISSION_GRANTED }) {
+            handler.postDelayed({ BootstrapManager.maybeAutoStart(this, ::refreshStatus) }, 300)
+        }
     }
 
     // ==================== 侧边栏 ====================
@@ -130,7 +143,10 @@ class MainActivity : Activity() {
     private fun buildDrawer() {
         val groups = listOf(
             Group("会话", listOf(
-                Entry("▶", "启动 Linux", "缺什么自动补，已有系统直接复用") { start(false) },
+                Entry("⚡", "一键装好 / 继续", "选源后全自动：proot / 系统 / 桌面 / Viewer") {
+                    BootstrapManager.manual(this, ::refreshStatus, chooseMirror = false)
+                },
+                Entry("▶", "启动 Linux", "起会话并自动拉起桌面，跳过下载流水线") { start(false) },
                 Entry("■", "停止会话", "回收进程组") { stop() },
                 Entry("⟳", "重装 rootfs", "只换系统，home 里的代码不丢") { confirmReinstall() },
             )),
@@ -146,6 +162,12 @@ class MainActivity : Activity() {
                     MirrorPicker.show(this, MirrorKind.PROOT) { p ->
                         appendSystem("[✓] proot 源已设为：${p.label}\n"); refreshStatus()
                     }
+                },
+                Entry("🔀", "重选下载源", "一次弹窗重新测速并挑两类源") {
+                    BootstrapManager.manual(this, ::refreshStatus, chooseMirror = true)
+                },
+                Entry("↺", "重置一键安装", "清完成标记，从断点重跑（不删系统与代码）") {
+                    confirmBootstrapReset()
                 },
                 Entry("💾", "存储权限", "开「所有文件访问权限」，卸载不丢") {
                     StorageManager.openPermissionSettings(this)
@@ -250,7 +272,7 @@ class MainActivity : Activity() {
     private fun appendSystemInfo() {
         if (infoShown) return
         infoShown = true
-        val info = "PocketVM 0.1.3 · xterm.js 终端\r\n" +
+        val info = "PocketVM 0.1.5 · xterm.js 终端\r\n" +
             "rootfs: ${RootfsSource.DISTRO_LABEL}\r\n" +
             "系统源: ${DownloadPrefs.currentLabel(this, MirrorKind.ROOTFS)}\r\n" +
             "proot : ${DownloadPrefs.currentLabel(this, MirrorKind.PROOT)}\r\n" +
@@ -290,7 +312,8 @@ class MainActivity : Activity() {
         val sys = if (mgr.isInstalled()) "系统✓" else "系统✗"
         val p = if (ProotInstaller.isInstalled(this)) "proot✓" else "proot✗"
         val net = "源:" + DownloadPrefs.currentLabel(this, MirrorKind.ROOTFS)
-        val short = "$sys · $p · $net"
+        val boot = if (BootstrapManager.isDone(this)) "已装好" else "待一键装好"
+        val short = "$sys · $p · $net · $boot"
         status.text = short + " · " + StorageManager.statusText(this)
         chipStatus.text = "● " + short
         drawerState.text = "● " + short
@@ -320,23 +343,19 @@ class MainActivity : Activity() {
 
     // ==================== 启动 / 下载 ====================
 
-    /** 缺哪个源就为哪个弹一次测速窗，选完再继续 */
-    private fun ensureMirror(kind: MirrorKind, need: Boolean, next: () -> Unit) {
-        if (!need || DownloadPrefs.getBase(this, kind) != null) { next(); return }
-        appendSystem("[请先为 ${MirrorCatalog.labelOf(kind)} 选一个下载源]\n")
-        MirrorPicker.show(this, kind) { p ->
-            appendSystem("[✓] 已选 ${p.label}：${p.base}\n")
-            refreshStatus()
-            next()
-        }
-    }
-
     private fun start(force: Boolean = false) {
         val needRootfs = force || !RootfsManager(this).isInstalled()
         val needProot = !ProotInstaller.isInstalled(this)
-        ensureMirror(MirrorKind.ROOTFS, needRootfs) {
-            ensureMirror(MirrorKind.PROOT, needProot) { doStart(force) }
-        }
+        val missing = (needRootfs && DownloadPrefs.getBase(this, MirrorKind.ROOTFS) == null) ||
+            (needProot && DownloadPrefs.getBase(this, MirrorKind.PROOT) == null)
+        if (!missing) { doStart(force); return }
+        // 一次弹窗把两类源都挑完，不再连弹两次
+        appendSystem("[请选一次下载源，之后自动继续]\n")
+        BootstrapWizard.show(this, onGo = {
+            appendSystem("[✓] 两类源已选定\n")
+            refreshStatus()
+            doStart(force)
+        })
     }
 
     private fun doStart(force: Boolean) {
@@ -345,6 +364,25 @@ class MainActivity : Activity() {
             .setAction(SessionService.ACTION_INIT)
             .putExtra(SessionService.EXTRA_FORCE, force)
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
+    }
+
+    private fun confirmBootstrapReset() {
+        AlertDialog.Builder(this)
+            .setTitle("重置一键安装")
+            .setMessage(
+                "只清掉「已完成」标记，然后从断点重跑流水线：\n" +
+                "· proot / rootfs 已下好 → 跳过，不重复下载\n" +
+                "· 工具链与桌面已装好 → 脚本自己跳过\n" +
+                "· /sdcard/PocketVM/home 里的代码与文件全部保留\n\n" +
+                "适合换代理、换源或上次中断后手动重来。")
+            .setPositiveButton("重置并继续") { _, _ ->
+                BootstrapManager.reset(this)
+                BootstrapManager.setDeclined(this, false)
+                appendSystem("[↺] 已重置一键安装标记\n")
+                refreshStatus()
+                BootstrapManager.manual(this, ::refreshStatus, chooseMirror = true)
+            }
+            .setNegativeButton("取消", null).show()
     }
 
     private fun confirmReinstall() {
@@ -473,6 +511,8 @@ class MainActivity : Activity() {
         super.onResume()
         refreshStatus()
         if (!textMode && filePanel.visibility != View.VISIBLE) renderer.fit()
+        // 从「所有文件访问权限」设置页返回时，自动接着往下装
+        handler.postDelayed({ BootstrapManager.maybeAutoStart(this, ::refreshStatus) }, 400)
     }
 
     override fun onDestroy() {

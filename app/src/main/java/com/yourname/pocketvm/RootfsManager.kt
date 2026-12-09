@@ -34,6 +34,33 @@ class RootfsManager(private val ctx: Context) {
 
     fun installStamp(): String = if (stamp.exists()) stamp.readText().trim() else "未安装"
 
+    /**
+     * 一键安装用：把 APK assets 里的 Viewer 页面与脚本同步到公共 config/。
+     *
+     *  - 用户自己放过 / 改过 Viewer 页面时**不覆盖**，保持两边各自独立维护
+     *  - App 管理的 start-desktop.sh / bootstrap.sh 用版本戳升级，旧版自动覆盖，
+     *    避免旧脚本缺 websockify 桥
+     */
+    fun ensureViewerAssets() {
+        val config = File(StorageManager.resolve(ctx), "config").apply { mkdirs() }
+        val viewer = File(config, "vnc-viewer").apply { mkdirs() }
+
+        listOf("index.html", "app.js", "rfb.js").forEach { name ->
+            val dst = File(viewer, name)
+            if (!dst.exists()) copyAsset("vnc-viewer/$name", dst)
+        }
+
+        val version = File(config, ".assets_version")
+        val current = "3"
+        if (!version.exists() || version.readText().trim() != current) {
+            listOf("start-desktop.sh", "bootstrap.sh").forEach { name ->
+                copyAsset("config/$name", File(config, name))
+            }
+            version.writeText(current)
+        }
+        File(viewer, "PUT_VIEWER_HERE.txt").delete()
+    }
+
     fun sha256(file: File): String {
         val md = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->

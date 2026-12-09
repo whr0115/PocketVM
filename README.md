@@ -11,14 +11,16 @@
 |---|---|---|
 | 把 **zip 文件本身**拖进 Android Studio / 打包器 | ❌ | 必须先**解压成目录**，IDE 认的是 `settings.gradle.kts`，不认 zip |
 | 解压后用 **Android Studio → Build → 生成 debug APK** | ✅ | 工程已补齐 gradle wrapper、`gradle.properties`、CMake；Sync 后可直接出 APK |
-| 装上 APK → 一键跑起 Linux | ✅ | 点 **「启动 Linux」** 一个按钮：缺 proot 自动补、缺 rootfs 自动下、已有系统直接复用（见下面「全闭环」） |
+| 装上 APK → 全部装完能直接写代码 / 看桌面 | ✅ | **一键全自动**：授权 + 联网后只弹一次「选下载源」，其余全部自动跑完（见「一次性自动装完」） |
 | 换签名 / 卸载重装后，系统和我写的代码还在 | ✅ | 数据全在 **`/sdcard/PocketVM/`**，卸载不删；且工程已配**固定签名**，以后覆盖安装不用卸载 |
 | 终端显示 ANSI 颜色、vim 全屏 | ✅ | 本地 `xterm.js`（离线 assets，不联网加载 CDN）；另有「文本模式」降级 |
-| 看图形桌面 | ✅ | 「桌面 / VNC」→ 起 Xfce + TigerVNC，App **只给地址**：`127.0.0.1:5901`（裸 RFB）或 `http://127.0.0.1:6080/`（浏览器 Viewer，需放 `vnc-viewer/` 页面） |
+| 看图形桌面 | ✅ | 自动起 Xfce + TigerVNC + websockify；App **只给地址**：`127.0.0.1:5901`（裸 RFB）与 `http://127.0.0.1:6080/`（浏览器 Viewer，页面已内置） |
 
 ⚠️ **手机上的 APK 编辑器 / MT 管理器 / 在线打包器不适用**：这是 Gradle 源码工程（Kotlin + C/JNI），不是拿来反编译改现有 APK 的素材。
 
-**装完 APK 只差三步**：① 点「存储权限」开「所有文件访问权限」→ ② 点「启动 Linux」→ ③ 想开桌面的话点「桌面 / VNC」。
+**装上 APK 之后你只需要做三件事**：① 连上网 → ② 给「所有文件访问权限」→ ③ 在弹出的选源窗口里挑一次镜像。**除此之外全部自动**：proot、Ubuntu 系统、自写 Viewer 页面、编译工具链、Xfce 桌面、VNC 服务、WebSocket 桥，一条龙装完并起好，浏览器打开 `http://127.0.0.1:6080/` 就能用。
+
+> 🔴 唯一没法替你点的是**系统权限页的开关**（Android 强制）。App 会自动弹引导、跳设置，你开完返回就自动接着装，不用再点任何按钮。
 
 > 🔴 **第一次装这版必须卸载旧版再装**：因为旧版是 debug.keystore 签的，新版换了固定签名，Android 不允许不同签名覆盖。装之前先把 `/sdcard/PocketVM/` 备份一下（如果之前已经生成过）；**从这版往后就再也不用卸载了**。
 
@@ -33,17 +35,36 @@
 
 **顺手修了一个更要命的**：官方 `ubuntu-base` 的 `/etc/resolv.conf` 是 **0 字节**、`sources.list` 指向国内基本不通的 `ports.ubuntu.com`、且**完全没有 CA 证书**。这就是你截图里 `apt` 反复 `Ign: ... ports.ubuntu.com` 的真正原因。现在安装时会自动写入国内 https 源、DNS、`ca-certificates.crt` 和 apt 超时配置，`apt update` 能真正跑通。
 
-### 全闭环（点一次「启动 Linux」发生什么）
+### 一次性自动装完（首启只弹一次选源）
 
 ```
-检测 /sdcard/PocketVM 是否可写
-  ├─ 否 → 退回私有目录并提示点「存储权限」（功能不残废，只是不持久）
-  └─ 是 → 建 home/ shared/ config/ downloads/
-proot 在私有 files/bin，重装会丢 → 缺就自动下载 175 KB 整包并装好
-rootfs 的 STAMP 在公共 config/ → 已装就直接复用，不重下 26 MiB、不碰 home
-  没装 → 直链下载 → SHA-256 → 解包 → 补 apt 源/DNS/CA → 写 README.txt
-起 bash，xterm fit 一次让行列数与屏幕对齐
+App 启动
+  ├─ 已完成（config/BOOTSTRAP_DONE）→ 什么都不弹，直接可用
+  ├─ 没存储权限 → 弹一次引导 → 跳系统设置 → 返回 onResume 自动继续
+  ├─ 没联网 → 只提示「联网后重开自动继续」，不弹选源（避免全红）
+  └─ 权限✓ 网络✓ → 弹一次「一键安装 · 选下载源」
+       左边系统镜像 5 条 + proot 引擎 3 条，并发测速，各自动预选最快
+       你只点「开始自动安装」（可改源 / 重新测速），此后不再有任何弹窗
+
+前台服务里的 6 步流水线（状态栏与通知栏实时显示 n/6）：
+  1/6  建 /sdcard/PocketVM/ 骨架 + 释放 assets
+       · config/start-desktop.sh、config/bootstrap.sh
+       · config/vnc-viewer/{index.html,app.js,rfb.js}  ← 你自写 Viewer 的内置副本
+  2/6  下载 proot 整包 175 KB → SHA-256 → 装到私有 bin/ + libexec/
+  3/6  下载 ubuntu-base 26 MiB → SHA-256 → 解包（补 apt 源 / DNS / CA）
+  4/6  起会话
+  5/6  容器内自动跑 bootstrap.sh：apt 装 gcc/git/vim/python3/cmake/tmux
+       + Xfce + TigerVNC + websockify（首次约 300 MB）
+  6/6  bootstrap.sh 自动调 start-desktop.sh：起 :1 与 6080 桥 → 写完成标记
+
+完成：裸 RFB 127.0.0.1:5901 · 浏览器 http://127.0.0.1:6080/
 ```
+
+**断点续跑**：每一步先查「是否已装好」，装好就跳过。断网、被杀、切后台回来重开 App，会从断点接着走，**不会重复下载 26 MiB，也不会重复 apt 300 MB**。容器脚本用 `mkdir` 原子锁 + 双完成标记（`config/BOOTSTRAP_DONE` 与 `home/.pocketvm_bootstrap_done`）保证幂等；失败写 `BOOTSTRAP_FAILED`，App 立刻停止等待而不是干等 45 分钟。
+
+**每次开会话都自动拉起桌面**：`startSession()` 会往 PTY 注入一次 `bash /mnt/host/config/bootstrap.sh`，已有依赖就秒过、只把 VNC 和桥重新起来；会话结束被 `--kill-on-exit` 回收也不影响下次。
+
+**内置 Viewer 的边界**：APK 里预置的是 `whr0115/pocketvm-vnc-viewer` 在 `4834594` 的三个页面文件。`ensureViewerAssets()` 只在**文件不存在时**释放——你后来自己放了新版 / 改过的页面不会被覆盖，两边仍可各自独立维护。App 管理的两个脚本用 `.assets_version` 版本戳升级，保证旧版不会缺 websockify 桥。
 
 ### 从解压到出 APK（第一次约 10~20 分钟，需联网）
 
@@ -51,7 +72,7 @@ rootfs 的 STAMP 在公共 config/ → 已装就直接复用，不重下 26 MiB�
 2. **Android Studio（Ladybug 或更新）→ File → Open → 选 `PocketVM/` 目录**（不是选 zip）
 3. 装好 **JDK 17、NDK r28+、CMake 3.22.1**（SDK Manager 里勾）；首次 Sync 会自动下载 Gradle 8.7 + AGP 8.5.2 + Kotlin 2.0.0
 4. 菜单 **Build → Build App Bundle(s) / APK(s) → Build APK(s)**，产物在 `app/build/outputs/apk/debug/`
-5. 装到平板 → 点「存储权限」→ 点「启动 Linux」→ 跑 **2. 验收标准**
+5. 装到平板 → 连网 → 点「存储权限」→ 返回 App 自动弹选源窗 → 点「开始自动安装」→ 跑 **2. 验收标准**
 
 也可以命令行：`./gradlew :app:assembleDebug`（Windows 用 `gradlew.bat`）。
 
@@ -133,18 +154,19 @@ App 本身（UI、会话调度、PTY、前台服务、Profile 管理、rootfs �
 
 在这台真机上：
 
-1. 点「存储权限」开「所有文件访问权限」→ 状态栏出现 `共享目录 ✓ /sdcard/PocketVM`
-2. 点「启动 Linux」→ proot 与 rootfs 全自动就绪 → **bash 提示符正常、没有方块乱码**（断网重进能续传）
-3. `apt update` 能真正跑完（不再反复 `Ign: ports.ubuntu.com`）→ 装好 `build-essential git vim python3`
-4. `vim` 能进全屏编辑、中文不碎（说明 xterm.js + PTY + `TIOCSWINSZ` 都通了）
-5. 在 `/root` 里 `echo hi > a.txt` → 卸载 APK → 重装 → 点「启动 Linux」→ `cat /root/a.txt` 还在
-6. 点「桌面 / VNC → 启动 VNC 桌面」起服务 → 点「VNC 连接地址」看到 `127.0.0.1:5901` 与 `http://127.0.0.1:6080/` 并能分别复制 → 用自己的客户端连上 Xfce；全程不出现任何应用商店/下载页跳转
-6b. 把自写 Viewer 的 `vnc-viewer/` 放进 `config/` 后重启桌面 → 脚本自动装 websockify 并起 6080 桥 → 浏览器打开 `http://127.0.0.1:6080/` 点「连接」看到同一个桌面（不另起第二套 X）
-7. 切后台 10 分钟回来会话还在；点「停止」进程组被干净回收
-8. ☰ 打开侧栏 → 点「文件管理」→ 能进 `home/`、能预览 `config/start-desktop.sh`
-9. 清掉 App 数据后首次点「启动 Linux」→ 先弹系统源测速窗（显示延迟 / MB/s、不可用源标 ✗）→ 再弹 proot 源窗 → 选完才开始下载；开代理的人选官方主站也能保存
-10. 侧栏「系统镜像测速」可随时重测改选，下载日志里打印的确实是选中的那个源
-11. 进 `vim` 后点底栏 `ESC` 能退回普通模式；点 `CTRL` 再点 `C` 能发 `\u0003` 中断；`↑` 能翻历史；侧栏可把整条键盘隐藏
+1. 装 APK → 连网 → 点「存储权限」开「所有文件访问权限」→ 返回 App **自动弹出唯一一次选源窗**，状态栏出现 `共享目录 ✓ /sdcard/PocketVM`
+2. 选源窗里系统镜像 5 条 + proot 3 条都显示延迟 / MB/s，不可用标 ✗，各自动预选最快；开代理的人把两组都改成「主站」也能保存 → 点「开始自动安装」后**不再有任何弹窗**
+3. 状态栏 / 通知栏依次出现 `一键安装 1/6 … 6/6`；终端能看到各步日志；期间切后台不被立刻杀
+4. 全部跑完 → 状态栏变 `已装好`；`gcc --version` / `git --version` / `python3 --version` 都可用，**bash 提示符正常、没有方块乱码**
+5. `apt update` 能真正跑完（不再反复 `Ign: ports.ubuntu.com`）
+6. `vim` 能进全屏编辑、中文不碎（说明 xterm.js + PTY + `TIOCSWINSZ` 都通了）
+7. 在 `/root` 里 `echo hi > a.txt` → 卸载 APK → 重装 → `cat /root/a.txt` 还在；且**不再重新下载 / 不重复 apt 300 MB**
+8. 点「VNC 连接地址」看到 `127.0.0.1:5901` 与 `http://127.0.0.1:6080/` 并能分别复制 → 浏览器打开 6080 直接看到 Xfce 桌面（页面已内置，不用手动放文件）；全程不出现任何应用商店/下载页跳转
+9. 中途断网 / 强杀 App → 重开自动从断点续跑，不重复下载；`config/BOOTSTRAP_FAILED` 出现时 App 立刻停止等待而不是干等
+10. 侧栏「重选下载源」可随时重新测速改选；「重置一键安装」清标记重跑（不删系统与代码）
+11. 切后台 10 分钟回来会话还在；点「停止」进程组被干净回收
+12. ☰ 打开侧栏 → 点「文件管理」→ 能进 `home/`、能预览 `config/start-desktop.sh`
+13. 进 `vim` 后点底栏 `ESC` 能退回普通模式；点 `CTRL` 再点 `C` 能发 `\u0003` 中断；`↑` 能翻历史；侧栏可把整条键盘隐藏
 
 ## 3. 目录结构
 
@@ -158,26 +180,29 @@ PocketVM/
 ├── app/src/main/cpp/pty_bridge.c      # 自研核心：PTY + fork + exec（NDK）
 ├── app/src/main/assets/
 │   ├── term/                         # xterm.min.js / css / fit addon / index.html（离线）
-│   └── config/                       # sources.list、start-desktop.sh、cacert.pem
+│   ├── config/                       # sources.list、cacert.pem、
+│   │   ├── start-desktop.sh          #   TigerVNC :1 + 可选 websockify 桥
+│   │   └── bootstrap.sh              #   容器内幂等初始化：工具链 + 桌面 + 起服务
+│   └── vnc-viewer/                   # 自写 Viewer 内置副本（4834594）：
+│       ├── index.html / app.js / rfb.js   #   只在目标文件不存在时释放，不覆盖用户新版
 ├── app/src/main/java/.../
 │   ├── PtyBridge.kt                   # JNI 封装 + 原始字节通道
 │   ├── TerminalRenderer.kt            # WebView + xterm.js 渲染 / AnsiFilter 文本降级
 │   ├── StorageManager.kt              # /sdcard/PocketVM 权限与目录骨架
 │   ├── DownloadPrefs.kt               # MirrorCatalog / MirrorBench / 用户选源持久化
-│   ├── MirrorPicker.kt                # 下载前测速弹窗（含官方主站）
+│   ├── MirrorPicker.kt                # 单个镜像测速弹窗（侧栏手动入口）
+│   ├── BootstrapWizard.kt             # ★ 一次弹窗同时选系统源 + proot 源，并发测速
+│   ├── BootstrapManager.kt            # ★ 首启引导：权限 / 网络 / 完成标记 / 断点续跑
 │   ├── FileBrowser.kt                 # 右侧文件管理（含快捷跳转与文本预览）
 │   ├── VncClientHelper.kt             # 裸 RFB / 浏览器双地址展示与复制 + 可选自定义客户端包名（默认空）
-│   │
-│   └── assets/config/start-desktop.sh # TigerVNC :1 + 可选 websockify 桥（检测 vnc-viewer/ 页面）
-│       app 安装后 → /sdcard/PocketVM/config/（含预建的 vnc-viewer/ 与 PUT_VIEWER_HERE.txt）
 │   ├── ExtraKeyBar.kt                 # 多功能键盘（ESC/TAB/Ctrl/Alt/方向键/F1-F6）
 │   ├── EngineBackend.kt               # 引擎抽象（Linux / Windows 双 Profile 预留）
 │   ├── ProotLinuxBackend.kt           # 拼 proot 命令 + 挂载 home/shared/host
 │   ├── RootfsSource.kt / RootfsDownloader.kt
-│   ├── RootfsManager.kt               # SHA-256 / tar 解包 / apt 源·DNS·CA 补丁
+│   ├── RootfsManager.kt               # SHA-256 / tar 解包 / apt 源·DNS·CA / assets 释放
 │   ├── ProotSource.kt / ProotInstaller.kt / ProotImporter.kt
-│   ├── SessionService.kt              # 前台服务：全闭环初始化 + 会话生命周期
-│   └── MainActivity.kt                # 终端 UI / 存储权限 / 桌面·VNC 菜单
+│   ├── SessionService.kt              # ★ 前台服务：6 步一键流水线 + 会话自动起桌面
+│   └── MainActivity.kt                # 终端 UI / 首启引导 / 侧栏 / 桌面·VNC 菜单
 ├── profiles/linux-dev.json            # Profile 环境变量清单
 ├── scripts/build-release.sh           # 一键构建发布
 ├── tools/device-probe.sh              # adb 换机自检
@@ -320,13 +345,19 @@ adb shell "run-as com.yourname.pocketvm sh -c '\
 
 > 代码里已设 `PROOT_TMP_DIR`（Android 没有 `/tmp`）、`PROOT_LOADER`、`PROOT_LOADER_32`，这三个是 proot 在 Android 上跑的必要条件。
 
-### 4.3 进入环境后装工具链
+### 4.3 进入环境后装工具链（已全自动，不用手敲）
+
+一键安装第 5/6 步会在容器里跑 `config/bootstrap.sh`，自动执行：
 
 ```bash
-apt update && apt install -y build-essential git vim neovim python3 cmake tmux
+apt update && apt install -y build-essential git vim python3 cmake tmux \
+  xfce4 xfce4-terminal mousepad thunar tigervnc-standalone-server \
+  dbus-x11 xauth x11-utils fonts-noto-cjk websockify
 ```
 
-（第一次进 rootfs 里手动敲一次；以后可以做成 Profile 的 `first_run_apt` 自动跑。）
+脚本幂等：`home/.pocketvm_bootstrap_done` 或 `config/BOOTSTRAP_DONE` 存在就跳过安装，只把桌面与桥重新拉起来。想加包直接改 `/sdcard/PocketVM/config/bootstrap.sh`，改完删掉 `config/BOOTSTRAP_DONE` 再点「重置一键安装」即可。
+
+`profiles/linux-dev.json` 里的 `first_run_apt` 保留作 Profile 层文档，不再由用户手动执行。
 
 ### 4.4 构建
 
@@ -439,6 +470,8 @@ Android 12 的 Phantom Process Killer 会 SIGKILL 后台子进程（`signal 9`�
 
 ### 4.10 VNC 桌面（只给地址，不绑定客户端）
 
+> 正常情况下**不需要点下面任何一项**：一键安装第 5/6 步已经把工具链、桌面、TigerVNC、websockify 和 Viewer 页面全部装好并起好服务。这三项是手动补跑 / 调参用的。
+
 侧栏「桌面 / VNC」只有三项：
 
 1. **启动 VNC 桌面** — 在会话里执行 `bash /mnt/host/config/start-desktop.sh`
@@ -457,7 +490,7 @@ Android 12 的 Phantom Process Killer 会 SIGKILL 后台子进程（`signal 9`�
 桌面：Xfce，默认 1280x720，RFB 3.8 / None 鉴权
 ```
 
-**两条通道是同一个 Xvnc 桌面**：TigerVNC 照旧监听 5901 裸 TCP；`websockify --web=config/vnc-viewer 127.0.0.1:6080 127.0.0.1:5901` 只做 RFB↔WebSocket 字节转发并托管静态页。不放 Viewer 页面就完全不装 websockify、不起桥，行为跟以前一样。
+**两条通道是同一个 Xvnc 桌面**：TigerVNC 照旧监听 5901 裸 TCP；`websockify --web=config/vnc-viewer 127.0.0.1:6080 127.0.0.1:5901` 只做 RFB↔WebSocket 字节转发并托管静态页。页面已内置，所以一键安装后桥一定在；若你手动把 `vnc-viewer/index.html` 删了，脚本才会退回「只裸 RFB、不装 websockify、不起桥」。
 
 **为什么不做客户端检测**：用户自己写 VNC 客户端，包名还没定。所以 App **不检测任何客户端、不跳应用商店或官网、不推荐任何具体 App**，代码里没有写死任何 VNC 客户端包名。地址弹窗只有「复制裸 RFB 地址」「复制浏览器 Viewer 网址」「设置客户端包名（可选）」「关闭」。
 
@@ -485,7 +518,9 @@ TigerVNC 会严格遵守客户端声明的编码集合，不会塞 Tight / Curso
 2. **端口错位**：你仓库的 `start-desktop.sh` 默认 `VNC_PORT=5900` / `Xvfb :99` / `x11vnc`，而 App 起的是 5901 的 Xvnc。它 `port_busy 5900` 检测不到 5901，会**再起一套 X**，两套桌面并存。若仍想用你那份脚本，要显式 `VNC_PORT=5901 WS_PORT=6081 bash ...`
 3. **容器路径**：你 README 里 `bash /sdcard/PocketVM/config/start-desktop.sh` 在 PRoot 容器里**路径不存在** —— 工程只把公共目录绑成 `/mnt/host`，没绑 `/sdcard`。容器内正确写法是 `bash /mnt/host/config/start-desktop.sh`（`/sdcard/...` 是手机侧文件管理器看的角度）
 
-**推荐用法**：把你仓库的 `vnc-viewer/` 三个文件放到 `/sdcard/PocketVM/config/vnc-viewer/`（App 已预建目录并放了 `PUT_VIEWER_HERE.txt` 说明），侧栏点一次「启动 VNC 桌面」，然后浏览器开 `http://127.0.0.1:6080/` 点「连接」。桌面只用一份 Xvnc，两个入口都通。
+**推荐用法（现在全自动）**：APK 已内置这三个页面的 `4834594` 副本，一键安装时自动释放到 `/sdcard/PocketVM/config/vnc-viewer/` 并起好 6080 桥，浏览器直接打开 `http://127.0.0.1:6080/` 点「连接」即可。桌面只用一份 Xvnc，两个入口都通。
+
+你自己仓库以后更新了 Viewer，把新版三个文件覆盖到 `config/vnc-viewer/` 就行——`ensureViewerAssets()` 只在文件不存在时释放，**不会覆盖你放的版本**，两边仍可各自独立维护。
 
 > 它 README 里「App 里『连接 RVNC』会先查 `com.realvnc.viewer.android`」是旧版行为，现在已经删掉了，见 4.12。
 
@@ -529,9 +564,9 @@ apt update && apt install -y build-essential git vim neovim python3 cmake tmux
   - 文件管理 = 浏览 `/sdcard/PocketVM`，顶部快捷跳 `home / shared / config / downloads`，目录可层层进，文本文件（`.txt/.list/.sh/.json/.md`）直接弹窗预览
 - **配色**：深色 `#0E1116 / #161C25 / #1B2430`，青绿强调色 `#7BD8C0`，圆角卡片与 chip。纯原生 View + drawable XML，**没有引入 Material / 任何第三方 UI 库**
 
-#### 下载前：先弹窗测速，再让用户挑
+#### 下载前：只弹一次窗，两类源一起挑
 
-点「启动 Linux」或「下载 proot」，只要对应资源还没装过、且没选过源，就会先弹 **「选择下载源」**：
+一键安装的首启向导（`BootstrapWizard`）把**系统镜像 5 条 + proot 引擎 3 条**放在同一个弹窗里，分两组：
 
 1. 列出全部候选（含**官方主站**，给开代理的人）
 2. 并发测每个源：
@@ -539,10 +574,10 @@ apt update && apt install -y build-essential git vim neovim python3 cmake tmux
    - 再拉前 256 KiB 量吞吐（只读这么多就断开，不会真下 26 MiB）
    - 校验 `Content-Type` 与 gzip 魔数 —— **返回 HTML 反爬页的会标「不可用」**，不会误判
 3. 每行显示 `✓ 38 ms · 2.40 MB/s` 或 `✗ 返回网页（反爬）`
-4. 测完自动勾最快的可用源；也可自己点、「重新测速」
-5. 选中的源存进 `SharedPreferences`，下载器把它排第一、其余仍作 fallback
+4. 测完**两组各自动勾一个最快可用源**；也可自己改、点「重新测速」
+5. 点「开始自动安装」→ 两类源一起存进 `SharedPreferences` → 此后全自动，不再有任何弹窗
 
-系统源和 proot 源**各弹一次**，因为它们是不同站点。侧栏里还有「系统镜像测速 / proot 镜像测速」两个独立入口，随时改，不自动下载。
+侧栏另留「系统镜像测速 / proot 镜像测速」两个独立入口（只改单个源、不自动下载），以及「重选下载源」重新走一次合并向导。
 
 > 2026-12-09 实测：腾讯云镜像完整可用（SHA-256 一致）；SJTU 偶发返回 HTML；TUNA / USTC / 官方 cdimage 的这条路径对脚本 403。所以默认推荐腾讯云，有代理的用户可以选官方主站。
 

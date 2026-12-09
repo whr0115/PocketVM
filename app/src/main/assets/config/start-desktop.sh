@@ -98,7 +98,8 @@ if [ "$WANT_WS" = "1" ]; then
     WS_STATE="跳过：websockify 没装成功"
   else
     # --web 同时托管静态页；WebSocket 升级路径固定为 /websockify
-    websockify --web="${VIEWER_DIR}" "${HOST}:${WS_PORT}" "${HOST}:${RFB_PORT}" \
+    # nohup：bootstrap.sh 是交互 bash 的子 shell，脚本结束时不能让桥跟着收 SIGHUP
+    nohup websockify --web="${VIEWER_DIR}" "${HOST}:${WS_PORT}" "${HOST}:${RFB_PORT}" \
       >/tmp/pocketvm-websockify.log 2>&1 &
     echo $! > "${WS_PID_FILE}"
     sleep 1
