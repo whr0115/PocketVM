@@ -31,6 +31,11 @@ CMAKE_VERSION="${CMAKE_VERSION:-3.22.1}"
 GRADLE_VERSION="${GRADLE_VERSION:-8.7}"
 JAVA_MAJOR="${JAVA_MAJOR:-17}"
 
+# 固定签名密钥存放在私有仓库，不随 PocketVM 仓库分发
+KEY_REPO="${KEY_REPO:-whr0115/signature-key}"
+KEY_REMOTE_PATH="${KEY_REMOTE_PATH:-pocketVM.jks}"
+KEY_LOCAL="$ROOT/keystore/pocketvm-release.jks"
+
 ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/android-sdk}}"
 export ANDROID_SDK_ROOT
 export ANDROID_HOME="$ANDROID_SDK_ROOT"
@@ -192,6 +197,28 @@ ensure_android_sdk() {
 
 write_local_properties() {
   printf 'sdk.dir=%s\n' "$ANDROID_SDK_ROOT" > "$ROOT/local.properties"
+}
+
+# 从私有 signature-key 仓库下载固定签名密钥（本地已有则复用）
+ensure_signing_key() {
+  if [ -s "$KEY_LOCAL" ]; then
+    log "签名密钥已存在: $KEY_LOCAL"
+    return
+  fi
+  [ -n "$GITHUB_TOKEN" ] || die "缺少签名密钥 $KEY_LOCAL，且未设置 GITHUB_TOKEN（需从 $KEY_REPO 下载）"
+  log "从 $KEY_REPO 获取签名密钥 ..."
+  mkdir -p "$(dirname "$KEY_LOCAL")"
+  local tmp="$KEY_LOCAL.tmp" code
+  code="$(curl -sS -L -w '%{http_code}' -o "$tmp" \
+    -H "Authorization: Bearer $GITHUB_TOKEN" \
+    -H "Accept: application/vnd.github.raw" \
+    "https://api.github.com/repos/$KEY_REPO/contents/$KEY_REMOTE_PATH?ref=main")"
+  if [ "$code" != "200" ] || [ ! -s "$tmp" ]; then
+    rm -f "$tmp"
+    die "下载签名密钥失败（HTTP $code），请检查 $KEY_REPO 权限"
+  fi
+  mv "$tmp" "$KEY_LOCAL"
+  log "签名密钥已就绪"
 }
 
 # 构建前先同步远端，避免基于过期代码构建（推送冲突时也更容易处理）
@@ -367,6 +394,7 @@ ensure_gradle
 ensure_android_sdk
 write_local_properties
 sync_remote
+ensure_signing_key
 bump_version
 build_apk
 commit_and_push

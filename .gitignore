@@ -12,8 +12,8 @@ captures/
 *.aab
 *.jks
 *.keystore
-# 固定签名密钥需要进版本库，保证换机器/换环境后签名一致
-!keystore/pocketvm-release.jks
+# 签名密钥不随本仓库分发，构建脚本会从私有 signature-key 仓库自动下载
+keystore/
 .DS_Store
 
 # 构建脚本产出的 APK 与本地工具链
