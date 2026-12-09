@@ -123,17 +123,21 @@ object MirrorBench {
         val pool = Executors.newFixedThreadPool(minOf(4, items.size.coerceAtLeast(1)))
         items.forEachIndexed { i, item ->
             pool.execute {
-                val r = try { measure(item) } catch (e: Exception) {
-                    BenchResult(item, error = e.message ?: "测速异常", ok = false)
-                }
-                synchronized(results) { results[i] = r }
-                onOne(i, r)
+                // 整个任务体包 try/catch(Throwable)：线程池里任何未捕获异常
+                // 都会走默认 UncaughtExceptionHandler → 直接杀进程。
+                try {
+                    val r = try { measure(item) } catch (e: Throwable) {
+                        BenchResult(item, error = e.message ?: "测速异常", ok = false)
+                    }
+                    synchronized(results) { results[i] = r }
+                    try { onOne(i, r) } catch (_: Throwable) { }
+                } catch (_: Throwable) { }
             }
         }
         pool.shutdown()
         Thread {
-            try { pool.awaitTermination(40, TimeUnit.SECONDS) } catch (_: Exception) { }
-            onDone(results.toList())
+            try { pool.awaitTermination(40, TimeUnit.SECONDS) } catch (_: Throwable) { }
+            try { onDone(results.toList()) } catch (_: Throwable) { }
         }.apply { name = "pocketvm-bench-wait"; isDaemon = true; start() }
     }
 
@@ -165,7 +169,7 @@ object MirrorBench {
             }
             try { c.inputStream.close() } catch (_: Exception) { }
             c.disconnect()
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             return BenchResult(item, error = "连不上：${shortErr(e)}")
         }
 
@@ -209,12 +213,12 @@ object MirrorBench {
             val kbps = if (sec > 0.001) read / 1024.0 / sec else 0.0
             if (read <= 0) BenchResult(item, latencyMs = latency, error = "无数据")
             else BenchResult(item, latencyMs = latency, kbps = kbps, ok = true)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             BenchResult(item, latencyMs = latency, error = "测速失败：${shortErr(e)}")
         }
     }
 
-    private fun shortErr(e: Exception): String {
+    private fun shortErr(e: Throwable): String {
         val m = e.message ?: e.javaClass.simpleName
         return if (m.length > 42) m.take(42) + "…" else m
     }

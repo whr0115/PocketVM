@@ -26,8 +26,15 @@ object BootstrapWizard {
 
     fun show(activity: Activity, onGo: () -> Unit, onCancel: () -> Unit = {}) {
         if (showing) return
+        if (activity.isFinishing) return
+        if (android.os.Build.VERSION.SDK_INT >= 17 && activity.isDestroyed) return
         showing = true
         var committed = false
+
+        // Activity 还活着才刷新 UI。测速是异步的，用户可能已经退出，
+        // 对已销毁 Activity 的 View 操作会抛异常并杀进程。
+        fun alive(): Boolean = !activity.isFinishing &&
+            !(android.os.Build.VERSION.SDK_INT >= 17 && activity.isDestroyed)
         val rootfs = MirrorCatalog.list(MirrorKind.ROOTFS)
         val proot = MirrorCatalog.list(MirrorKind.PROOT)
         val all = rootfs + proot
@@ -145,6 +152,7 @@ object BootstrapWizard {
                 onOne = { i, r ->
                     AppLog.i("SPEED", "${all[i].label}: ${MirrorBench.format(r)}")
                     main.post {
+                        if (!alive()) return@post
                         results[i] = r
                         resViews[i].text = MirrorBench.format(r)
                         resViews[i].setTextColor(
@@ -153,19 +161,22 @@ object BootstrapWizard {
                 },
                 onDone = { list ->
                     main.post {
+                        if (!alive()) return@post
                         // 每组里挑测速通过且吞吐最高的，用户仍可改
                         listOf(0 until cut, cut until all.size).forEachIndexed { g, range ->
                             val best = range.filter { list[it].ok }
                                 .maxByOrNull { list[it].kbps ?: 0.0 }
                             if (best != null) select(best)
                         }
-                        if (checked[0] < 0 && checked[1] < 0) {
-                            Toast.makeText(activity,
-                                "全部源不可用，检查网络或代理后点「重新测速」", Toast.LENGTH_LONG).show()
-                        } else {
-                            Toast.makeText(activity,
-                                "已为两组各选最快，确认后点「开始自动安装」", Toast.LENGTH_SHORT).show()
-                        }
+                        try {
+                            if (checked[0] < 0 && checked[1] < 0) {
+                                Toast.makeText(activity,
+                                    "全部源不可用，检查网络或代理后点「重新测速」", Toast.LENGTH_LONG).show()
+                            } else {
+                                Toast.makeText(activity,
+                                    "已为两组各选最快，确认后点「开始自动安装」", Toast.LENGTH_SHORT).show()
+                            }
+                        } catch (_: Throwable) { }
                     }
                 })
         }
@@ -192,9 +203,18 @@ object BootstrapWizard {
         }
         dlg.setOnDismissListener {
             showing = false
-            if (!committed) onCancel()
+            if (!committed) {
+                try { onCancel() } catch (_: Throwable) { }
+            }
         }
-        dlg.show()
-        bench()
+        try {
+            dlg.show()
+            bench()
+        } catch (e: Throwable) {
+            // Activity 刚好被销毁 / 窗口 token 失效时，不要把异常抛回主线程
+            showing = false
+            try { dlg.dismiss() } catch (_: Throwable) { }
+            AppLog.e("BOOT", "选源弹窗显示失败：${e.message}")
+        }
     }
 }

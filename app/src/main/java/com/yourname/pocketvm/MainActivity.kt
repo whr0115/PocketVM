@@ -120,13 +120,16 @@ class MainActivity : Activity() {
         buildDrawer()
 
         // ---- 服务回调 ----
-        SessionService.rawOutputSink = { b -> handler.post { renderer.feed(b) } }
-        SessionService.outputSink = { s -> handler.post { onTextChunk(s) } }
-        SessionService.exitSink = { c ->
-            handler.post { appendSystem("[会话结束 code=$c]\n"); refreshStatus() }
+        fun safePost(block: () -> Unit) = handler.post {
+            try { block() } catch (e: Throwable) { AppLog.e("UI", "界面回调异常：${e.message}") }
         }
-        SessionService.progressSink = { st -> handler.post { onProgress(st) } }
-        SessionService.startedSink = { handler.post { if (!textMode) renderer.fit() } }
+        SessionService.rawOutputSink = { b -> safePost { renderer.feed(b) } }
+        SessionService.outputSink = { s -> safePost { onTextChunk(s) } }
+        SessionService.exitSink = { c ->
+            safePost { appendSystem("[会话结束 code=$c]\n"); refreshStatus() }
+        }
+        SessionService.progressSink = { st -> safePost { onProgress(st) } }
+        SessionService.startedSink = { safePost { if (!textMode) renderer.fit() } }
 
         StorageManager.requestLegacyIfNeeded(this)
         if (Build.VERSION.SDK_INT >= 33 && applicationInfo.targetSdkVersion >= 33 &&
@@ -135,9 +138,9 @@ class MainActivity : Activity() {
 
         refreshStatus()
         appendSystemInfo()
-
-        // 装上 APK 后：连上网 + 给存储权限 → 自动弹一次选源 → 其余全自动装完
-        handler.postDelayed({ BootstrapManager.maybeAutoStart(this, ::refreshStatus) }, 900)
+        // 自动启动只在 onResume 触发一次。
+        // 之前 onCreate(900ms) + onResume(400ms) 各发一次，选源向导会弹两回，
+        // 两个向导各起 12 条测速线程，把共享 formatter 的竞态放大成必崩。
     }
 
     override fun onRequestPermissionsResult(
@@ -145,9 +148,8 @@ class MainActivity : Activity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         refreshStatus()
-        if (grantResults.any { it == PackageManager.PERMISSION_GRANTED }) {
-            handler.postDelayed({ BootstrapManager.maybeAutoStart(this, ::refreshStatus) }, 300)
-        }
+        // 授权对话框关闭后系统必然回调 onResume，自动启动统一在那里触发，
+        // 避免这里再发一次造成重复的选源向导 / 重复拉起服务。
     }
 
     // ==================== 侧边栏 ====================
@@ -204,6 +206,7 @@ class MainActivity : Activity() {
             )),
             Group("工具", listOf(
                 Entry("📄", "运行日志", "TXT · logs/ 与 Download/ 都能找到") { showLogs() },
+                Entry("💥", "崩溃日志", "上次闪退的堆栈，发我可定位") { showCrashLog() },
                 Entry("🔋", "保活设置", "关电池优化 / 开自启动") { openBatterySettings() },
                 Entry("🔍", "设备自检", "Android / 内核 / 页大小") { deviceInfo() },
                 Entry("❓", "关于", "版本与目录说明") { about() },
@@ -291,6 +294,24 @@ class MainActivity : Activity() {
         AppLog.i("UI", "打开运行日志目录")
     }
 
+    /** 查看崩溃堆栈（崩溃断路器弹窗 / 侧栏入口调用） */
+    fun showCrashLog() {
+        val f = AppLog.crashFile(this)
+        val body = try {
+            if (f.exists()) f.readText().take(60000)
+            else "还没有崩溃日志。\n路径：${f.absolutePath}"
+        } catch (e: Exception) { "读取失败：${e.message}" }
+        try {
+            AlertDialog.Builder(this)
+                .setTitle("崩溃日志 · ${f.name}")
+                .setView(scrollText(body))
+                .setPositiveButton("关闭", null)
+                .show()
+        } catch (e: Exception) {
+            status.text = "崩溃日志：${f.absolutePath}"
+        }
+    }
+
     /** 长文本弹窗统一放 ScrollView，小屏不会被裁掉下半截 */
     private fun scrollText(text: String): android.widget.ScrollView {
         val tv = TextView(this).apply {
@@ -317,7 +338,7 @@ class MainActivity : Activity() {
     private fun appendSystemInfo() {
         if (infoShown) return
         infoShown = true
-        val info = "PocketVM 0.1.6 · xterm.js 终端\r\n" +
+        val info = "PocketVM 0.1.7 · xterm.js 终端\r\n" +
             "rootfs: ${RootfsSource.DISTRO_LABEL}\r\n" +
             "系统源: ${DownloadPrefs.currentLabel(this, MirrorKind.ROOTFS)}\r\n" +
             "proot : 内置整包优先 / 备用源 ${DownloadPrefs.currentLabel(this, MirrorKind.PROOT)}\r\n" +
@@ -562,8 +583,12 @@ class MainActivity : Activity() {
         AppLog.i("UI", "onResume · 公共存储=${StorageManager.isPublic(this)}")
         refreshStatus()
         if (!textMode && filePanel.visibility != View.VISIBLE) renderer.fit()
-        // 从「所有文件访问权限」设置页返回时，自动接着往下装
-        handler.postDelayed({ BootstrapManager.maybeAutoStart(this, ::refreshStatus) }, 400)
+        // 从「所有文件访问权限」设置页返回时，自动接着往下装。
+        // 包一层 try/catch：编排器里任何漏网异常都不许把主界面带崩。
+        handler.postDelayed({
+            try { BootstrapManager.maybeAutoStart(this, ::refreshStatus) }
+            catch (e: Throwable) { AppLog.e("UI", "自动启动编排异常：${e.message}") }
+        }, 400)
     }
 
     override fun onDestroy() {

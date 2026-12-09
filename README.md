@@ -29,8 +29,28 @@
 > 🔴 唯一没法替你点的是**系统权限页的开关**（Android 强制）。App 会自动弹引导、跳设置，你开完返回就自动接着装，不用再点任何按钮。
 >
 > 📄 从启动第一行就写日志：`/sdcard/Download/PocketVM-运行日志.txt`（也有一份在 `PocketVM/logs/`），TXT 纯文本、带时间戳、超 2 MiB 自动滚动。侧栏「工具 → 运行日志」可直接定位。
+> 💥 崩溃时另写 `/sdcard/Download/PocketVM-崩溃日志.txt`（完整堆栈 + 崩溃前 40 行），侧栏「工具 → 崩溃日志」可直接打开。
 
 > 🔴 **第一次装这版必须卸载旧版再装**：因为旧版是 debug.keystore 签的，新版换了固定签名，Android 不允许不同签名覆盖。装之前先把 `/sdcard/PocketVM/` 备份一下（如果之前已经生成过）；**从这版往后就再也不用卸载了**。
+
+## 🔴 v0.1.7：修复「打开直接闪退」
+
+用户实测日志（Android 12 / SDK 31）显示：**每 5~6 秒重复一次「PocketVM 启动 → onCreate → onResume」，且日志里完全没有崩溃堆栈**。定位结果：
+
+**根因**：`AppLog` 里所有线程共用同一个 `SimpleDateFormat`，且 `format()` 在同步锁之外。选源向导一弹出就并发跑 12 条测速线程，全部调 `AppLog.i("SPEED", …)`；`SimpleDateFormat` 内部 Calendar 被多线程踩坏，抛异常时还没来得及写文件 → TXT 里看不到任何错误、进程直接死。而「一打开就自动从断点续跑」又立刻触发同一条路径，于是形成 **打开 → 崩 → 再打开 → 又崩** 的循环，正好对上日志里规律的重启。
+
+**这轮改了什么**
+
+| 问题 | 修复 |
+|---|---|
+| 日志组件自己把 App 弄崩 | `SimpleDateFormat` 的格式化收进独立锁（原来裸调且无同步）；`write()` 整体 `try/catch(Throwable)`，写盘放同步块内 —— **日志永不抛异常** |
+| 崩溃原因查不到 | 装全局 `UncaughtExceptionHandler`：堆栈 / 线程 / Android 版本 / 崩溃前 40 行日志写进 `/sdcard/Download/PocketVM-崩溃日志.txt`，再交回系统默认处理 |
+| 崩了还自动装，循环闪退 | 写 `last_crash` 标记；10 分钟内崩过就**暂停自动安装**，弹窗告诉你路径，可选「仍要继续 / 看完整堆栈 / 先不装」。侧栏「工具 → 崩溃日志」也能随时看 |
+| 选源向导弹两回 | 之前 `onCreate(900ms)` + `onResume(400ms)` 各触发一次自动启动，两个向导各起 12 条测速线程。现在只在 `onResume` 触发一次 |
+| 异步回调打在已销毁的 Activity 上 | 测速回调 / Toast / 弹窗 `show()` 全部加 `isFinishing / isDestroyed` 检查与 `try/catch(Throwable)`；`MirrorBench` 线程池任务体整体兜异常 |
+| Android 12 前台服务启动异常 | `startForegroundService` / `startForeground` / 通知刷新 / 服务回调全部兜异常，不再让未捕获异常冒到主线程 |
+
+> 如果装上 v0.1.7 之后还闪退，**这次一定能拿到证据**：打开 `/sdcard/Download/PocketVM-崩溃日志.txt` 发我即可。之前的版本没有崩溃捕获，所以只能靠日志规律反推。
 
 ## 🆕 v0.1.6 这轮加的五件事
 
@@ -215,7 +235,7 @@ PocketVM/
 │   ├── MirrorPicker.kt                # 单个镜像测速弹窗（侧栏手动入口）
 │   ├── BootstrapWizard.kt             # ★ 一次弹窗同时选系统源 + proot 源，并发测速
 │   ├── BootstrapManager.kt            # ★ 首启引导：权限 / 网络 / 完成标记 / 断点续跑
-│   ├── AppLog.kt                      # ★ 启动即写 TXT 日志（PocketVM/logs/ + Download/）
+│   ├── AppLog.kt                      # ★ 线程安全 TXT 日志 + 全局崩溃捕获 + 崩溃标记
 │   ├── InstallState.kt                # ★ 安装实时状态（几/6、文件名、总/已下、速度、断点）
 │   ├── InstallProgressDialog.kt       # ★ 应用内进度弹窗（与通知栏同步）
 │   ├── FileBrowser.kt                 # 右侧文件管理（横滑快捷栏 / logs 定位 / 文本预览）

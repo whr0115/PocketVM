@@ -24,6 +24,10 @@ object MirrorPicker {
         kind: MirrorKind,
         onPicked: (MirrorItem) -> Unit,
     ) {
+        if (activity.isFinishing) return
+        if (android.os.Build.VERSION.SDK_INT >= 17 && activity.isDestroyed) return
+        fun alive(): Boolean = !activity.isFinishing &&
+            !(android.os.Build.VERSION.SDK_INT >= 17 && activity.isDestroyed)
         val items = MirrorCatalog.list(kind)
         val results = MutableList(items.size) { BenchResult(items[it]) }
         val resultViews = mutableListOf<TextView>()
@@ -122,6 +126,7 @@ object MirrorPicker {
             MirrorBench.run(items,
                 onOne = { i, r ->
                     main.post {
+                        if (!alive()) return@post
                         results[i] = r
                         resultViews[i].text = MirrorBench.format(r)
                         resultViews[i].setTextColor(
@@ -130,17 +135,20 @@ object MirrorPicker {
                 },
                 onDone = { list ->
                     main.post {
+                        if (!alive()) return@post
                         val best = list.withIndex()
                             .filter { it.value.ok }
                             .maxByOrNull { it.value.kbps ?: 0.0 }?.index
-                        if (best != null) {
-                            setChecked(best)
-                            Toast.makeText(activity,
-                                "已自动选中最快：${items[best].label}", Toast.LENGTH_SHORT).show()
-                        } else {
-                            Toast.makeText(activity,
-                                "全部源不可用，检查网络/代理后点「重新测速」", Toast.LENGTH_LONG).show()
-                        }
+                        if (best != null) setChecked(best)
+                        try {
+                            if (best != null) {
+                                Toast.makeText(activity,
+                                    "已自动选中最快：${items[best].label}", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(activity,
+                                    "全部源不可用，检查网络/代理后点「重新测速」", Toast.LENGTH_LONG).show()
+                            }
+                        } catch (_: Throwable) { }
                     }
                 })
         }
@@ -160,7 +168,12 @@ object MirrorPicker {
             }
             dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { bench() }
         }
-        dlg.show()
-        bench()
+        try {
+            dlg.show()
+            bench()
+        } catch (e: Throwable) {
+            try { dlg.dismiss() } catch (_: Throwable) { }
+            AppLog.e("UI", "镜像选择弹窗失败：${e.message}")
+        }
     }
 }

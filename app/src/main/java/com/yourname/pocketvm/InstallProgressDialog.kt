@@ -28,6 +28,8 @@ object InstallProgressDialog {
 
     fun show(activity: Activity) {
         if (showing) return
+        if (activity.isFinishing) return
+        if (android.os.Build.VERSION.SDK_INT >= 17 && activity.isDestroyed) return
         showing = true
 
         val pad = (18 * activity.resources.displayMetrics.density).toInt()
@@ -181,14 +183,22 @@ object InstallProgressDialog {
         val ticker = object : Runnable {
             override fun run() {
                 if (!showing) return
-                render()
+                try { render() } catch (e: Throwable) {
+                    AppLog.e("UI", "进度刷新异常：${e.message}")
+                }
                 main.postDelayed(this, 400)
             }
         }
 
-        dlg.show()
-        render()
-        main.postDelayed(ticker, 400)
+        try {
+            dlg.show()
+            render()
+            main.postDelayed(ticker, 400)
+        } catch (e: Throwable) {
+            showing = false
+            try { dlg.dismiss() } catch (_: Throwable) { }
+            AppLog.e("UI", "进度弹窗显示失败：${e.message}")
+        }
     }
 
     private fun openLog(activity: Activity) {

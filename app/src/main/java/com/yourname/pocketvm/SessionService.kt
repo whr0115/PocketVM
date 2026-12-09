@@ -46,19 +46,32 @@ class SessionService : Service() {
         // START_STICKY 可能让服务先于 Activity 被拉起，这里也要保证日志已开
         AppLog.init(this)
         AppLog.i("SVC", "SessionService.onCreate")
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Linux 会话", NotificationManager.IMPORTANCE_LOW)
-        )
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                val nm = getSystemService(NotificationManager::class.java)
+                nm.createNotificationChannel(
+                    NotificationChannel(CHANNEL, "Linux 会话", NotificationManager.IMPORTANCE_LOW)
+                )
+            }
+        } catch (e: Throwable) {
+            AppLog.e("SVC", "通知通道创建失败：${e.message}")
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        return try { handleStart(intent) } catch (e: Throwable) {
+            AppLog.e("SVC", "onStartCommand 异常：${e.message}")
+            START_STICKY
+        }
+    }
+
+    private fun handleStart(intent: Intent?): Int {
         val action = intent?.action
         AppLog.i("SVC", "onStartCommand action=$action")
         if (action == null) {
             // START_STICKY 把服务拉起来时 intent 为 null：不要盲目起会话，
             // 等 Activity 打开后由 BootstrapManager 从断点继续流水线。
-            startForeground(NOTIF_ID, buildNotification("等待继续安装…"))
+            safeStartForeground(buildNotification("等待继续安装…"))
             AppLog.i("SVC", "服务被系统重启，等待 Activity 触发断点续跑")
             return START_STICKY
         }
@@ -92,7 +105,7 @@ class SessionService : Service() {
         bootstrapRunning = true
         InstallState.reset()
         AppLog.i("BOOT", "===== 一键安装开始 =====")
-        startForeground(NOTIF_ID, buildNotification("一键安装 · 准备中…"))
+        safeStartForeground(buildNotification("一键安装 · 准备中…"))
         holdWakeLock()
 
         Thread {
@@ -170,7 +183,7 @@ class SessionService : Service() {
                 say("[已取消]")
                 InstallState.fail("已取消")
                 AppLog.w("BOOT", "一键安装被取消")
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 say("[一键安装失败] ${e.message}")
                 InstallState.fail(e.message ?: "未知错误")
                 updateNotification("安装失败：${e.message?.take(40)}")
@@ -243,7 +256,7 @@ class SessionService : Service() {
     /** 全闭环：缺 proot 就补、缺 rootfs 就装 → 起会话。公共目录已有系统则直接复用 */
     private fun initAndStart(force: Boolean) {
         if (session != null) return
-        startForeground(NOTIF_ID, buildNotification("准备 Linux 环境…"))
+        safeStartForeground(buildNotification("准备 Linux 环境…"))
         holdWakeLock()
 
         Thread {
@@ -288,7 +301,7 @@ class SessionService : Service() {
                 launched = true
             } catch (e: InterruptedException) {
                 say("[已取消]")
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 say("[初始化失败] ${e.message}")
                 exitSink?.invoke(-1)
             } finally {
@@ -317,17 +330,17 @@ class SessionService : Service() {
 
     private fun startSession() {
         if (session != null) return
-        startForeground(NOTIF_ID, buildNotification("正在启动…"))
+        safeStartForeground(buildNotification("正在启动…"))
         holdWakeLock()
 
         val spec = try {
             ProotLinuxBackend(this).buildLaunch()
-        } catch (e: Exception) {
-            exitSink?.invoke(-1)
-            outputSink?.invoke("[启动失败] ${e.message}\n")
+        } catch (e: Throwable) {
+            AppLog.e("SVC", "构建启动参数失败：${e.message}")
+            try { exitSink?.invoke(-1) } catch (_: Throwable) { }
+            try { outputSink?.invoke("[启动失败] ${e.message}\n") } catch (_: Throwable) { }
             stopAll()
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            try { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() } catch (_: Throwable) { }
             return
         }
 
@@ -339,15 +352,14 @@ class SessionService : Service() {
             onOutput = { s -> outputSink?.invoke(s) },
             onRawOutput = { b -> rawOutputSink?.invoke(b) },
             onExit = { code ->
-                exitSink?.invoke(code)
-                ProotLinuxBackend(this).onSessionEnded(code)
-                stopAll()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                try { exitSink?.invoke(code) } catch (_: Throwable) { }
+                try { ProotLinuxBackend(this).onSessionEnded(code) } catch (_: Throwable) { }
+                try { stopAll() } catch (_: Throwable) { }
+                try { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() } catch (_: Throwable) { }
             },
         ).also { it.start() }
 
-        main.post { startedSink?.invoke() }
+        main.post { try { startedSink?.invoke() } catch (_: Throwable) { } }
 
         // 容器起来后自动跑一次幂等 bootstrap.sh：
         // 首次装工具链 + 桌面，之后只把 VNC :1 与 6080 桥重新拉起来。
@@ -374,8 +386,8 @@ class SessionService : Service() {
         AppLog.i("TERM", s)
         val line = s + "\r\n"
         main.post {
-            outputSink?.invoke(line)
-            rawOutputSink?.invoke(line.toByteArray(Charsets.UTF_8))
+            try { outputSink?.invoke(line) } catch (_: Throwable) { }
+            try { rawOutputSink?.invoke(line.toByteArray(Charsets.UTF_8)) } catch (_: Throwable) { }
         }
     }
 
@@ -386,15 +398,28 @@ class SessionService : Service() {
             is RootfsDownloader.Status.Done -> AppLog.i("NET", "下载阶段结束")
             is RootfsDownloader.Status.Progress -> { /* 太频繁，不逐条落盘 */ }
         }
-        main.post { progressSink?.invoke(st) }
+        main.post { try { progressSink?.invoke(st) } catch (_: Throwable) { } }
+    }
+
+    /** 所有 startForeground 走这里：Android 12+ 的 FGS 限制 / 通知异常都不许冒泡到主线程 */
+    private fun safeStartForeground(n: Notification) {
+        try {
+            startForeground(NOTIF_ID, n)
+        } catch (e: Throwable) {
+            AppLog.e("SVC", "startForeground 失败：${e.message}")
+        }
     }
 
     private fun buildNotification(text: String): Notification {
-        val pi = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java),
+        // API 23+ 才有 FLAG_IMMUTABLE；低版本退回 0，避免常量找不到
+        val flags = if (android.os.Build.VERSION.SDK_INT >= 23)
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        return Notification.Builder(this, CHANNEL)
+        else PendingIntent.FLAG_UPDATE_CURRENT
+        val pi = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), flags)
+        val builder = if (android.os.Build.VERSION.SDK_INT >= 26)
+            Notification.Builder(this, CHANNEL)
+        else Notification.Builder(this)
+        return builder
             .setContentTitle("PocketVM")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
@@ -404,7 +429,11 @@ class SessionService : Service() {
     }
 
     private fun updateNotification(text: String) {
-        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(text))
+        try {
+            getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(text))
+        } catch (e: Throwable) {
+            AppLog.e("SVC", "通知刷新失败：${e.message}")
+        }
     }
 
     private fun stopAll() {

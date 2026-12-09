@@ -44,11 +44,13 @@ object BootstrapManager {
     fun markDone(ctx: Context) {
         sp(ctx).edit().putBoolean(KEY_DONE, true).apply()
         runCatching { doneFile(ctx).writeText("ok ${System.currentTimeMillis()}") }
+        AppLog.clearCrashFlag(ctx)
         AppLog.i("BOOT", "写入完成标记 BOOTSTRAP_DONE")
     }
 
     fun reset(ctx: Context) {
         sp(ctx).edit().clear().apply()
+        AppLog.clearCrashFlag(ctx)
         val root = StorageManager.resolve(ctx)
         runCatching {
             File(root, "config/BOOTSTRAP_DONE").delete()
@@ -78,7 +80,20 @@ object BootstrapManager {
      * 已完成 → 什么都不做；缺权限 → 弹一次引导；没网 → 只提示不弹选源。
      */
     fun maybeAutoStart(activity: Activity, refresh: () -> Unit) {
+        if (activity.isFinishing) return
+        if (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed) return
         if (isDone(activity)) return
+
+        // ★ 崩溃循环断路器：上次是崩掉的，就别再自动拉服务了。
+        //   否则「打开 → 自动装 → 崩 → 再打开 → 又自动装」会无限重演，
+        //   用户连看日志的机会都没有。停在这里弹窗，把堆栈交到用户手上。
+        val crashAt = AppLog.lastCrashAt(activity)
+        if (crashAt > 0 && System.currentTimeMillis() - crashAt < 10 * 60 * 1000L) {
+            AppLog.w("BOOT", "检测到 10 分钟内发生过崩溃，暂停自动安装，避免反复闪退")
+            showCrashDialog(activity, refresh)
+            return
+        }
+
         if (SessionService.bootstrapRunning) {
             // 装到一半退到后台再回来：把进度弹窗重新打开，接着看
             InstallProgressDialog.show(activity)
@@ -107,6 +122,35 @@ object BootstrapManager {
         } else {
             AppLog.i("BOOT", "检测到未完成安装，自动从断点续跑")
             launch(activity, refresh)
+        }
+    }
+
+    /** 崩溃后停下来，把堆栈摆给用户，而不是接着自动装、接着崩 */
+    private fun showCrashDialog(activity: Activity, refresh: () -> Unit) {
+        try {
+            val f = AppLog.crashFile(activity)
+            val snippet = try {
+                f.readLines().takeLast(14).joinToString("\n")
+            } catch (_: Exception) { "（崩溃日志还没写出来）" }
+            AlertDialog.Builder(activity)
+                .setTitle("已暂停自动安装")
+                .setMessage(
+                    "上次启动崩溃了，已自动停止一键安装，避免反复闪退。\n\n" +
+                    "崩溃原因已存到：\n/sdcard/Download/PocketVM-崩溃日志.txt\n" +
+                    "把这个 TXT 发我就能定位。\n\n" +
+                    "最近几行：\n" + snippet.take(700))
+                .setPositiveButton("仍要继续") { _, _ ->
+                    AppLog.clearCrashFlag(activity)
+                    launch(activity, refresh)
+                }
+                .setNeutralButton("看完整堆栈") { _, _ ->
+                    (activity as? MainActivity)?.showCrashLog()
+                }
+                .setNegativeButton("先不装", null)
+                .setCancelable(true)
+                .show()
+        } catch (e: Exception) {
+            AppLog.e("BOOT", "崩溃提示弹窗失败：${e.message}", e)
         }
     }
 
@@ -163,9 +207,10 @@ object BootstrapManager {
     }
 
     private fun launch(activity: Activity, refresh: () -> Unit) {
+        if (activity.isFinishing) return
+        if (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed) return
         val now = System.currentTimeMillis()
         if (now - lastLaunchAt < 8_000 || SessionService.bootstrapRunning) {
-            // 防重入期间也把进度窗亮出来，让用户知道还在装
             InstallProgressDialog.show(activity)
             return
         }
@@ -173,10 +218,21 @@ object BootstrapManager {
         AppLog.i("BOOT", "启动 ACTION_BOOTSTRAP 前台服务")
         val i = Intent(activity, SessionService::class.java)
             .setAction(SessionService.ACTION_BOOTSTRAP)
-        if (Build.VERSION.SDK_INT >= 26) activity.startForegroundService(i)
-        else activity.startService(i)
-        // 通知栏走进度的同时，应用内也弹一个窗口
-        InstallProgressDialog.show(activity)
+        // Android 12+ 从后台起前台服务会抛 ForegroundServiceStartNotAllowedException，
+        // 之前没接住 → 主线程未捕获异常 → 闪退。这里全部兜住并给可操作提示。
+        try {
+            if (Build.VERSION.SDK_INT >= 26) activity.startForegroundService(i)
+            else activity.startService(i)
+        } catch (e: Exception) {
+            AppLog.e("BOOT", "启动前台服务失败：${e.message}", e)
+            android.widget.Toast.makeText(activity,
+                "系统限制了后台自动启动，请点侧栏「一键装好 / 继续」手动开始",
+                android.widget.Toast.LENGTH_LONG).show()
+            refresh()
+            return
+        }
+        try { InstallProgressDialog.show(activity) }
+        catch (e: Exception) { AppLog.e("BOOT", "进度弹窗失败：${e.message}", e) }
         refresh()
     }
 }
