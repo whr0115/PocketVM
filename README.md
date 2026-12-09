@@ -15,14 +15,34 @@
 | 换签名 / 卸载重装后，系统和我写的代码还在 | ✅ | 数据全在 **`/sdcard/PocketVM/`**，卸载不删；且工程已配**固定签名**，以后覆盖安装不用卸载 |
 | 终端显示 ANSI 颜色、vim 全屏 | ✅ | 本地 `xterm.js`（离线 assets，不联网加载 CDN）；另有「文本模式」降级 |
 | 看图形桌面 | ✅ | 自动起 Xfce + TigerVNC + websockify；App **只给地址**：`127.0.0.1:5901`（裸 RFB）与 `http://127.0.0.1:6080/`（浏览器 Viewer，页面已内置） |
+| proot 国内连不上镜像 | ✅ | 179 KB 整包**内置在 APK 里**，一键安装优先从 assets 装，完全不走网络；另有 7 条直链做候选 |
+| 想知道装到哪一步 / 下了多少 | ✅ | 通知栏 + **应用内进度弹窗**：几/6、文件名、总计 / 已下 / 百分比 / 速度、断点续传提示 |
+| 下到一半闪退 | ✅ | `.part` 存公共目录，重开自动 Range 断点续传，不重复下载 |
+| 想看运行记录 | ✅ | 一启动就写 TXT：`/sdcard/Download/PocketVM-运行日志.txt`，侧栏「运行日志」一键定位 |
 
 ⚠️ **手机上的 APK 编辑器 / MT 管理器 / 在线打包器不适用**：这是 Gradle 源码工程（Kotlin + C/JNI），不是拿来反编译改现有 APK 的素材。
 
 **装上 APK 之后你只需要做三件事**：① 连上网 → ② 给「所有文件访问权限」→ ③ 在弹出的选源窗口里挑一次镜像。**除此之外全部自动**：proot、Ubuntu 系统、自写 Viewer 页面、编译工具链、Xfce 桌面、VNC 服务、WebSocket 桥，一条龙装完并起好，浏览器打开 `http://127.0.0.1:6080/` 就能用。
 
+点「开始自动安装」后，通知栏和**应用内弹窗**同时显示 `几/6`、当前阶段、文件名、总计 / 已下 / 百分比 / 速度。弹窗可点「后台运行」收起，服务继续装；退到后台再回 App 会自动把弹窗重新打开。
+
 > 🔴 唯一没法替你点的是**系统权限页的开关**（Android 强制）。App 会自动弹引导、跳设置，你开完返回就自动接着装，不用再点任何按钮。
+>
+> 📄 从启动第一行就写日志：`/sdcard/Download/PocketVM-运行日志.txt`（也有一份在 `PocketVM/logs/`），TXT 纯文本、带时间戳、超 2 MiB 自动滚动。侧栏「工具 → 运行日志」可直接定位。
 
 > 🔴 **第一次装这版必须卸载旧版再装**：因为旧版是 debug.keystore 签的，新版换了固定签名，Android 不允许不同签名覆盖。装之前先把 `/sdcard/PocketVM/` 备份一下（如果之前已经生成过）；**从这版往后就再也不用卸载了**。
+
+## 🆕 v0.1.6 这轮加的五件事
+
+| # | 你要的 | 落地 |
+|---|---|---|
+| 1 | 弹通知的同时，App 里也弹窗显示几/6、文件多大、下了多少 | `InstallProgressDialog` + `InstallState`：点「开始自动安装」立刻弹窗，显示阶段大字、6 步清单、文件名、**总计 / 已下 / 百分比 / 速度**、断点续传提示、最近 7 行日志。退后台再回来会自动把弹窗重新打开；「后台运行」只关窗不停服务 |
+| 2 | proot 国内全连不上，再找一个 | **把 179 KB 整包直接内置进 APK assets**（`assets/proot/`），一键安装优先从内置装，**零网络依赖**，这是决定性修复。另外新增 4 条直链（你的公开仓库 + jsDelivr 三个 CDN 域名），连同原 3 条共 7 条一起测速，谁通选谁 |
+| 3 | 手机版窗口文字显示不全 | 顶栏 chip 只显示短状态、完整状态移到可换行的底部栏；抽屉宽度按屏宽动态算（最多 292dp、右侧至少留 40dp）；菜单行/文件行/测速行全部加省略；长文本弹窗统一包 ScrollView；文件管理快捷栏改横向滑动 |
+| 4 | 一运行就写 TXT 日志，放普通用户找得到的地方 | `AppLog`：从 `MainActivity.onCreate` 第一行就开始写，追加、带时间戳、超 2 MiB 滚动。两个落点：`/sdcard/PocketVM/logs/PocketVM-运行日志.txt` 和 **`/sdcard/Download/PocketVM-运行日志.txt`**（打开文件管理器就能看到）。侧栏「运行日志」一键定位 |
+| 5 | 下到一半闪退要能断点续下 | proot 下载器补齐 HTTP Range 续传（原来只有 rootfs 有）；`.part` 存公共 `downloads/`，闪退不丢；重开 App 自动从断点继续，弹窗明确显示「↺ 从 X MiB 继续」。服务被 `START_STICKY` 拉起时不再盲目起会话，交给 Activity 触发续跑 |
+
+> 关于 ② 的实话：沙盒出口把大多数 GitHub 加速站统一 403，没法替你验证国内手机到底哪个通。所以**没有把希望押在新链上**——内置整包才是 100% 能装上的那条；新链只是给测速弹窗多几个候选，通不通你手机自己一眼能看到。
 
 ## 🆕 这版解决的四个问题
 
@@ -183,6 +203,8 @@ PocketVM/
 │   ├── config/                       # sources.list、cacert.pem、
 │   │   ├── start-desktop.sh          #   TigerVNC :1 + 可选 websockify 桥
 │   │   └── bootstrap.sh              #   容器内幂等初始化：工具链 + 桌面 + 起服务
+│   ├── proot/                        # ★ 内置 proot 整包（179 KB），国内连不上网也能装
+│   │   └── proot-android-aarch64.tar.gz
 │   └── vnc-viewer/                   # 自写 Viewer 内置副本（4834594）：
 │       ├── index.html / app.js / rfb.js   #   只在目标文件不存在时释放，不覆盖用户新版
 ├── app/src/main/java/.../
@@ -193,7 +215,10 @@ PocketVM/
 │   ├── MirrorPicker.kt                # 单个镜像测速弹窗（侧栏手动入口）
 │   ├── BootstrapWizard.kt             # ★ 一次弹窗同时选系统源 + proot 源，并发测速
 │   ├── BootstrapManager.kt            # ★ 首启引导：权限 / 网络 / 完成标记 / 断点续跑
-│   ├── FileBrowser.kt                 # 右侧文件管理（含快捷跳转与文本预览）
+│   ├── AppLog.kt                      # ★ 启动即写 TXT 日志（PocketVM/logs/ + Download/）
+│   ├── InstallState.kt                # ★ 安装实时状态（几/6、文件名、总/已下、速度、断点）
+│   ├── InstallProgressDialog.kt       # ★ 应用内进度弹窗（与通知栏同步）
+│   ├── FileBrowser.kt                 # 右侧文件管理（横滑快捷栏 / logs 定位 / 文本预览）
 │   ├── VncClientHelper.kt             # 裸 RFB / 浏览器双地址展示与复制 + 可选自定义客户端包名（默认空）
 │   ├── ExtraKeyBar.kt                 # 多功能键盘（ESC/TAB/Ctrl/Alt/方向键/F1-F6）
 │   ├── EngineBackend.kt               # 引擎抽象（Linux / Windows 双 Profile 预留）
@@ -290,9 +315,28 @@ https://github.com/green-green-avk/build-proot-android/raw/master/packages/proot
 
 把 USTC 镜像上的官方 `proot_5.1.107.104_aarch64.deb` 解包实测过：它是动态 PIE，`DT_NEEDED = libtalloc.so.2 + libandroid-shmem.so`，`RUNPATH` 还硬编码 `/data/data/com.termux/files/usr/lib`。脱离 Termux 直接抠出来必报 `CANNOT LINK EXECUTABLE`。上面这个包把 talloc **静态链进去**了，上游描述就是 "statically linked with libtalloc, with unbundled loader and freely relocatable"，只依赖 Bionic 系统库，放哪都能跑。
 
-#### 装法 A：App 内一键（推荐，不用电脑）
+#### 装法 A：内置整包（v0.1.6 起默认，国内网络全失败也能装）
 
-点 **「下载 proot」**：自动走 jsDelivr → raw.githubusercontent → GitHub raw 三镜像 fallback，下完校验 SHA-256，解包成：
+包只有 **179 KB**，直接放进 `app/src/main/assets/proot/proot-android-aarch64.tar.gz`。一键安装第 2 步会先用 `ProotInstaller.installBundled()` 从 assets 装，**完全不走网络**；SHA-256 校验通过后解包成 `files/bin/proot` + `files/libexec/proot/loader(,loader32)`。
+
+这是「国内所有路径都连不上」的决定性修复：APK 装上就有，不需要任何镜像站。手动点「启动 Linux」时也优先用内置包。
+
+#### 装法 A2：走直链（内置包不可用 / 想换版本时）
+
+选源弹窗里 proot 一组现在共 **7 条**，并发测速后自动选最快：
+
+| 源 | 地址前缀 | 说明 |
+|---|---|---|
+| jsDelivr · 自建源（新） | `cdn.jsdelivr.net/gh/whr0115/pocketvm-vnc-viewer@main/assets/` | 把同一整包传到你自己的公开仓库，换域名避开原上游 |
+| jsDelivr Fastly / Gcore（新） | `fastly.jsdelivr.net` / `gcore.jsdelivr.net` | 备用 CDN 节点，部分运营商能通 |
+| GitHub raw · 自建源（新） | `raw.githubusercontent.com/whr0115/pocketvm-vnc-viewer/main/assets/` | 建议开代理 |
+| 原上游 3 条 | `cdn.jsdelivr.net` / `raw.githubusercontent.com` / `github.com` 的 `green-green-avk` 仓库 | 保留作 fallback |
+
+下载器带 **HTTP Range 断点续传**，`.part` 存 `/sdcard/PocketVM/downloads/`，闪退重开接着下。测速会校验 gzip 魔数，返回 HTML 反爬页的会标 ✗ 且不会写进 `.part`。
+
+> 沙盒出口把大部分 GitHub 加速站统一 403，没法替你验证国内手机哪个通 —— 所以内置包才是主方案，上面这些只是候选。谁通谁不通，你手机上的测速弹窗一眼能看到。
+
+点 **「下载 proot」**：自动按选中源 + fallback 顺序下载，校验 SHA-256 后解包成：
 
 ```
 files/bin/proot
@@ -312,7 +356,7 @@ files/libexec/proot/loader32
 
 #### 为什么必须走这一步
 
-`proot` 是独立二进制（约 200 KB + 两个 loader），按「不要别人的」边界作为被 `exec` 调用的组件，不塞进 APK。而 Android 10(API 29) 起对 **targetSdk ≥ 29** 的 App 加了 W^X 限制：不允许 `exec()` 自己私有数据目录里的文件。所以本工程把 **targetSdk 锁在 28**（Termux、ZeroTermux 也是这么跑 proot 的），`files/bin/proot` 才可执行。
+`proot` 是独立二进制（约 200 KB + 两个 loader），按「不要别人的」边界作为被 `exec` 调用的组件：**整包 `.tar.gz` 内置在 APK assets 里，运行时再解到 App 私有目录执行**（不是把 ELF 直接打进 APK）。而 Android 10(API 29) 起对 **targetSdk ≥ 29** 的 App 加了 W^X 限制：不允许 `exec()` 自己私有数据目录里的文件。所以本工程把 **targetSdk 锁在 28**（Termux、ZeroTermux 也是这么跑 proot 的），`files/bin/proot` 才可执行。
 
 > 如果你以后要上架 Play（要求 targetSdk 34+），就得改用 `jniLibs/arm64-v8a/libproot.so` + `useLegacyPackaging=true`，从 `applicationInfo.nativeLibraryDir` 启动，不能再用 `files/bin/`。自用/侧载不用管。
 

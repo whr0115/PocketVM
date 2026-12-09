@@ -26,6 +26,13 @@ object ProotSource {
 
     const val UPSTREAM = "https://github.com/green-green-avk/build-proot-android/tree/master/packages"
 
+    /**
+     * ★ 内置兜底：整包只有 179 KB，直接放进 APK assets。
+     * 国内网络连不上任何 GitHub / jsDelivr 域名时，一键安装从 assets 装，
+     * 完全不走网络 —— 这是解决「所有路径国内都失败」的决定性方案。
+     */
+    const val ASSET_NAME = "proot/proot-android-aarch64.tar.gz"
+
     /** 顺序即 fallback 顺序，均为 HTTPS 直链、非网盘、支持断点续传 */
     val MIRRORS = listOf(
         "https://cdn.jsdelivr.net/gh/green-green-avk/build-proot-android@master/packages/",

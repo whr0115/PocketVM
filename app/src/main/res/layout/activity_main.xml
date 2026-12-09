@@ -37,16 +37,22 @@
                     android:text="PocketVM" android:textSize="17sp"
                     android:textStyle="bold" android:textColor="@color/text_main" />
                 <TextView android:id="@+id/subtitle"
-                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:text="Linux 容器 · xterm.js" android:textSize="10sp"
-                    android:textColor="@color/text_dim" />
+                    android:textColor="@color/text_dim"
+                    android:singleLine="true" android:ellipsize="end" />
             </LinearLayout>
 
+            <!-- 窄屏只显示短状态；完整状态放底部 status 栏，避免把标题挤出屏幕 -->
             <TextView android:id="@+id/chipStatus"
                 android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:maxWidth="112dp"
+                android:minWidth="0dp"
                 android:text="● 检查中" android:textSize="11sp"
                 android:textColor="@color/accent"
-                android:background="@drawable/bg_chip" />
+                android:singleLine="true" android:ellipsize="end"
+                android:background="@drawable/bg_chip"
+                android:layout_marginLeft="4dp" />
         </LinearLayout>
 
         <!-- 内容区：终端 / 文件管理 二选一 -->
@@ -136,7 +142,9 @@
                     android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:text="/sdcard/PocketVM"
                     android:textSize="11sp" android:textColor="@color/accent"
+                    android:singleLine="true" android:ellipsize="start"
                     android:background="@drawable/bg_card"
+                    android:padding="6dp"
                     android:layout_marginBottom="6dp" />
 
                 <ScrollView
@@ -161,9 +169,13 @@
         <TextView android:id="@+id/status"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:minHeight="30dp"
+            android:gravity="center_vertical"
             android:paddingLeft="12dp" android:paddingRight="12dp"
             android:paddingTop="6dp" android:paddingBottom="6dp"
-            android:textSize="11sp"
+            android:textSize="10sp"
+            android:maxLines="3"
+            android:ellipsize="end"
             android:textColor="@color/text_sub"
             android:background="@color/bg_bar"
             android:text="检查环境中…" />
@@ -204,10 +216,11 @@
                 android:textSize="11sp" android:textColor="@color/text_dim"
                 android:layout_marginTop="4dp" />
             <TextView android:id="@+id/drawerState"
-                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:text="● 环境检查中" android:textSize="11sp"
                 android:textColor="@color/accent"
                 android:background="@drawable/bg_chip"
+                android:maxLines="2" android:ellipsize="end"
                 android:layout_marginTop="10dp" />
         </LinearLayout>
 
@@ -226,7 +239,7 @@
 
         <TextView
             android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:text="v0.1.3 · 侧栏功能 / 右侧文件"
+            android:text="v0.1.6 · 侧栏功能 / 右侧文件 · 日志在 Download/"
             android:textSize="10sp" android:textColor="@color/text_dim"
             android:gravity="center"
             android:padding="10dp" />

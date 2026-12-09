@@ -71,14 +71,21 @@ object MirrorPicker {
                 text = item.label + if (item.official) "  ★主站" else ""
                 setTextColor(Color.parseColor("#EAF2FA"))
                 textSize = 15f
-            })
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT))
             texts.addView(TextView(activity).apply {
                 text = item.region + " · " + item.base
                     .removePrefix("https://").take(52)
                 setTextColor(Color.parseColor("#6E8296"))
                 textSize = 10f
                 setSingleLine(true)
-            })
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT))
             row.addView(texts, LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
@@ -87,6 +94,9 @@ object MirrorPicker {
                 setTextColor(Color.parseColor("#F0C674"))
                 textSize = 11f
                 gravity = Gravity.END
+                maxWidth = (108 * activity.resources.displayMetrics.density).toInt()
+                setSingleLine(true)
+                ellipsize = android.text.TextUtils.TruncateAt.END
             }
             resultViews.add(res)
             row.addView(res, LinearLayout.LayoutParams(

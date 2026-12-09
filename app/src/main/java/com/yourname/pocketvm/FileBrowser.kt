@@ -51,7 +51,7 @@ class FileBrowser(
 
         val shortcuts = listOf("" to "根目录", "home" to "home（容器 /root）",
             "shared" to "shared（互传）", "config" to "config（可改配置）",
-            "downloads" to "downloads（缓存）")
+            "downloads" to "downloads（缓存）", "logs" to "logs（运行日志）")
         val bar = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(4, 6, 4, 10)
@@ -63,12 +63,17 @@ class FileBrowser(
                 textSize = 11f
                 background = activity.getDrawable(R.drawable.bg_chip)
                 setPadding(14, 8, 14, 8)
+                setSingleLine(true)
                 setOnClickListener { if (sub.isEmpty()) goHome() else jump(sub) }
             }, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(4, 0, 4, 0) })
         }
-        list.addView(bar)
+        // 窄屏下快捷 chip 一行放不下，横向滑动而不是把后面的挤没
+        list.addView(android.widget.HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(bar)
+        })
 
         val files = try {
             current.listFiles()?.sortedWith(
@@ -127,11 +132,15 @@ class FileBrowser(
             setTextColor(Color.parseColor("#E4EDF6"))
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
         })
         texts.addView(TextView(activity).apply {
             text = meta
             setTextColor(Color.parseColor("#728699"))
             textSize = 10f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
         })
         row.addView(texts, LinearLayout.LayoutParams(0,
             LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -148,9 +157,20 @@ class FileBrowser(
         } else {
             "二进制或大文件，不预览。\n\n路径：${f.absolutePath}\n大小：${humanSize(f.length())}"
         }
+        val tv = TextView(activity).apply {
+            text = body
+            setTextColor(Color.parseColor("#C8E6C9"))
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+        }
+        val scroll = android.widget.ScrollView(activity).apply {
+            setPadding(20, 12, 20, 12)
+            addView(tv)
+        }
         AlertDialog.Builder(activity)
             .setTitle(f.name)
-            .setMessage(body)
+            .setView(scroll)
             .setPositiveButton("关闭", null)
             .show()
     }

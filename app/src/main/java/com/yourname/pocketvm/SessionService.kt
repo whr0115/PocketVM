@@ -43,6 +43,9 @@ class SessionService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        // START_STICKY 可能让服务先于 Activity 被拉起，这里也要保证日志已开
+        AppLog.init(this)
+        AppLog.i("SVC", "SessionService.onCreate")
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "Linux 会话", NotificationManager.IMPORTANCE_LOW)
@@ -50,7 +53,16 @@ class SessionService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        val action = intent?.action
+        AppLog.i("SVC", "onStartCommand action=$action")
+        if (action == null) {
+            // START_STICKY 把服务拉起来时 intent 为 null：不要盲目起会话，
+            // 等 Activity 打开后由 BootstrapManager 从断点继续流水线。
+            startForeground(NOTIF_ID, buildNotification("等待继续安装…"))
+            AppLog.i("SVC", "服务被系统重启，等待 Activity 触发断点续跑")
+            return START_STICKY
+        }
+        when (action) {
             ACTION_STOP -> {
                 downloader?.cancelled = true
                 bootstrapRunning = false
@@ -78,6 +90,8 @@ class SessionService : Service() {
             return
         }
         bootstrapRunning = true
+        InstallState.reset()
+        AppLog.i("BOOT", "===== 一键安装开始 =====")
         startForeground(NOTIF_ID, buildNotification("一键安装 · 准备中…"))
         holdWakeLock()
 
@@ -87,25 +101,33 @@ class SessionService : Service() {
                 val mgr = RootfsManager(this)
                 val storage = StorageManager.resolve(this)
 
-                stage(1, 6, "准备共享目录")
+                stage(1, InstallState.TOTAL_STEPS, "准备共享目录与内置文件")
                 StorageManager.ensureLayout(this)
                 say("[存储] ${StorageManager.statusText(this)}")
                 mgr.ensureViewerAssets()
                 say("[assets] Viewer 页面 / bootstrap.sh / start-desktop.sh 已就位")
+                AppLog.i("BOOT", "共享目录就绪，assets 已释放")
 
-                // ① proot（私有目录，重装 APK 会丢 → 自动补）
-                stage(2, 6, "下载 proot 引擎")
+                // ② proot（私有目录，重装 APK 会丢 → 自动补）
+                //    优先用 APK 内置整包：国内连不上任何 GitHub/CDN 也能装上
+                stage(2, InstallState.TOTAL_STEPS, "安装 proot 引擎")
                 if (!ProotInstaller.isInstalled(this) || force) {
-                    val src = DownloadPrefs.currentLabel(this, MirrorKind.PROOT)
-                    say("[proot] 源：$src")
-                    val tar = ProotInstaller.download(this) { say("[proot] $it") }.getOrThrow()
-                    say("[proot] " + ProotInstaller.installFromTarGz(this, tar).getOrThrow())
+                    if (ProotInstaller.hasBundled(this)) {
+                        say("[proot] 使用 APK 内置整包（无需联网）")
+                        say("[proot] " + ProotInstaller.installBundled(this) { say("[proot] $it") }.getOrThrow())
+                    } else {
+                        val src = DownloadPrefs.currentLabel(this, MirrorKind.PROOT)
+                        say("[proot] 内置包不可用，改走网络 · 源：$src")
+                        val tar = ProotInstaller.download(this) { say("[proot] $it") }.getOrThrow()
+                        say("[proot] " + ProotInstaller.installFromTarGz(this, tar).getOrThrow())
+                    }
                 } else say("[proot] 已就绪，跳过")
 
-                // ② rootfs（公共目录，已有则复用）
-                stage(3, 6, "下载 Ubuntu 系统")
+                // ③ rootfs（公共目录，已有则复用；.part 会自动断点续传）
+                stage(3, InstallState.TOTAL_STEPS, "下载 Ubuntu 系统")
                 if (mgr.isInstalled() && !force) {
                     say("[rootfs] 复用已有系统：${mgr.rootfsDir.absolutePath}")
+                    AppLog.i("BOOT", "复用已有 rootfs，跳过下载")
                 } else if (hasBundledRootfs()) {
                     say("[rootfs] 从 APK assets 解包…")
                     mgr.installFromAssets()
@@ -114,34 +136,45 @@ class SessionService : Service() {
                         DownloadPrefs.currentLabel(this, MirrorKind.ROOTFS))
                     val dl = RootfsDownloader(this).also { downloader = it }
                     val tarGz = dl.download(force) { emit(it) }
-                    stage(4, 6, "解包系统（写入 apt 源 / DNS / CA）")
+                    stage(4, InstallState.TOTAL_STEPS, "解包系统（写入 apt 源 / DNS / CA）")
+                    say("[rootfs] 校验通过，开始解包…")
+                    AppLog.i("BOOT", "开始解包 rootfs")
                     mgr.installFromTarball(tarGz)
+                    AppLog.i("BOOT", "rootfs 解包完成")
                 }
                 // 重装 rootfs 后 config 可能被重写，再同步一次 assets
                 mgr.ensureViewerAssets()
 
-                // ③ 起会话；容器里的 bootstrap.sh 由注入命令触发
-                stage(5, 6, "启动会话并安装工具链 / 桌面")
+                // ④ 起会话；容器里的 bootstrap.sh 由注入命令触发
+                stage(5, InstallState.TOTAL_STEPS, "启动会话并安装工具链 / 桌面")
                 ensureDesktopBootstrapScript(storage)
                 if (session == null) startSession()
                 else injectBootstrapScript()   // 已有会话时 startSession 会直接 return
 
-                // ④ 等容器内 bootstrap.sh 写出完成标记
-                stage(6, 6, "等待容器初始化完成（首次约 300 MB）")
+                // ⑤ 等容器内 bootstrap.sh 写出完成标记
+                stage(6, InstallState.TOTAL_STEPS, "启动 VNC 与 WebSocket 桥")
                 ok = waitForBootstrapDone(storage)
                 if (ok) {
                     BootstrapManager.markDone(this)
+                    InstallState.done()
                     updateNotification("已就绪 · 5901 / 6080")
                     say("\n[✓] 全部装完：裸 RFB 127.0.0.1:5901 · 浏览器 http://127.0.0.1:6080/\n")
+                    AppLog.i("BOOT", "===== 一键安装完成 =====")
                 } else {
+                    InstallState.fail("容器初始化未完成，重开 App 会从断点续跑")
                     updateNotification("一键安装未完成，看终端日志")
                     say("\n[!] 容器初始化超时或会话退出，重开 App 会自动从断点续跑\n")
+                    AppLog.w("BOOT", "===== 一键安装未完成，等待续跑 =====")
                 }
             } catch (e: InterruptedException) {
                 say("[已取消]")
+                InstallState.fail("已取消")
+                AppLog.w("BOOT", "一键安装被取消")
             } catch (e: Exception) {
                 say("[一键安装失败] ${e.message}")
+                InstallState.fail(e.message ?: "未知错误")
                 updateNotification("安装失败：${e.message?.take(40)}")
+                AppLog.e("BOOT", "一键安装失败：${e.message}", e)
                 exitSink?.invoke(-1)
             } finally {
                 downloader = null
@@ -179,9 +212,13 @@ class SessionService : Service() {
             // 失败优先：万一脚本中途留下 DONE，也不能误判成装好了
             if (failed.exists()) {
                 say("[✗] 容器内安装 / 桌面启动失败，看终端日志；重开 App 会自动重试")
+                AppLog.e("BOOT", "容器内 bootstrap.sh 失败（BOOTSTRAP_FAILED）")
                 return false
             }
-            if (mark.exists()) return true
+            if (mark.exists()) {
+                AppLog.i("BOOT", "检测到 BOOTSTRAP_DONE，容器初始化完成")
+                return true
+            }
             if (session == null) {
                 elapsedNoSession += 3000
                 if (elapsedNoSession > 45_000) return false
@@ -195,7 +232,9 @@ class SessionService : Service() {
 
     private fun stage(n: Int, total: Int, text: String) {
         val line = "一键安装 $n/$total · $text"
+        InstallState.stage(n, text)
         updateNotification(line)
+        AppLog.i("BOOT", "$n/$total · $text")
         emit(RootfsDownloader.Status.Message(line))
     }
 
@@ -217,9 +256,14 @@ class SessionService : Service() {
                 mgr.ensureViewerAssets()
 
                 if (!ProotInstaller.isInstalled(this)) {
-                    say("[proot] 未安装，自动下载整包…")
-                    val tar = ProotInstaller.download(this) { say("[proot] $it") }.getOrThrow()
-                    say(ProotInstaller.installFromTarGz(this, tar).getOrThrow())
+                    if (ProotInstaller.hasBundled(this)) {
+                        say("[proot] 用 APK 内置整包安装（无需联网）")
+                        say(ProotInstaller.installBundled(this) { say("[proot] $it") }.getOrThrow())
+                    } else {
+                        say("[proot] 未安装，自动下载整包…")
+                        val tar = ProotInstaller.download(this) { say("[proot] $it") }.getOrThrow()
+                        say(ProotInstaller.installFromTarGz(this, tar).getOrThrow())
+                    }
                 } else say("[proot] 已就绪")
 
                 if (mgr.isInstalled() && !force) {
@@ -327,6 +371,7 @@ class SessionService : Service() {
     // ==================== 输出 / 通知 ====================
 
     private fun say(s: String) {
+        AppLog.i("TERM", s)
         val line = s + "\r\n"
         main.post {
             outputSink?.invoke(line)
@@ -334,7 +379,15 @@ class SessionService : Service() {
         }
     }
 
-    private fun emit(st: RootfsDownloader.Status) { main.post { progressSink?.invoke(st) } }
+    private fun emit(st: RootfsDownloader.Status) {
+        when (st) {
+            is RootfsDownloader.Status.Message -> AppLog.i("NET", st.text)
+            is RootfsDownloader.Status.Failed -> AppLog.e("NET", st.reason)
+            is RootfsDownloader.Status.Done -> AppLog.i("NET", "下载阶段结束")
+            is RootfsDownloader.Status.Progress -> { /* 太频繁，不逐条落盘 */ }
+        }
+        main.post { progressSink?.invoke(st) }
+    }
 
     private fun buildNotification(text: String): Notification {
         val pi = PendingIntent.getActivity(

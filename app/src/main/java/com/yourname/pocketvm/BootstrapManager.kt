@@ -44,6 +44,7 @@ object BootstrapManager {
     fun markDone(ctx: Context) {
         sp(ctx).edit().putBoolean(KEY_DONE, true).apply()
         runCatching { doneFile(ctx).writeText("ok ${System.currentTimeMillis()}") }
+        AppLog.i("BOOT", "写入完成标记 BOOTSTRAP_DONE")
     }
 
     fun reset(ctx: Context) {
@@ -78,12 +79,18 @@ object BootstrapManager {
      */
     fun maybeAutoStart(activity: Activity, refresh: () -> Unit) {
         if (isDone(activity)) return
-        if (SessionService.bootstrapRunning) return
+        if (SessionService.bootstrapRunning) {
+            // 装到一半退到后台再回来：把进度弹窗重新打开，接着看
+            InstallProgressDialog.show(activity)
+            return
+        }
         if (!StorageManager.hasPermission(activity)) {
+            AppLog.w("BOOT", "缺少公共存储权限，弹引导")
             promptPermission(activity)
             return
         }
         if (!isOnline(activity)) {
+            AppLog.w("BOOT", "未联网，等待用户联网后自动继续")
             android.widget.Toast.makeText(activity,
                 "未联网：连上 WiFi / 数据后重新打开 App 即可自动继续",
                 android.widget.Toast.LENGTH_LONG).show()
@@ -93,8 +100,12 @@ object BootstrapManager {
             DownloadPrefs.getBase(activity, MirrorKind.PROOT) == null
         if (needPick) {
             // 用户主动取消过选源窗就不再自动打扰；侧栏「一键装好」随时可重来
-            if (!declined(activity)) startWizard(activity, refresh)
+            if (!declined(activity)) {
+                AppLog.i("BOOT", "首次启动，弹出选源向导")
+                startWizard(activity, refresh)
+            }
         } else {
+            AppLog.i("BOOT", "检测到未完成安装，自动从断点续跑")
             launch(activity, refresh)
         }
     }
@@ -123,10 +134,15 @@ object BootstrapManager {
         BootstrapWizard.show(
             activity,
             onGo = {
+                AppLog.i("BOOT", "已选源：系统=${DownloadPrefs.currentLabel(activity, MirrorKind.ROOTFS)} " +
+                    "· proot=${DownloadPrefs.currentLabel(activity, MirrorKind.PROOT)}")
                 setDeclined(activity, false)
                 launch(activity, refresh)
             },
-            onCancel = { setDeclined(activity, true) },
+            onCancel = {
+                AppLog.i("BOOT", "用户取消了选源窗，改为手动触发")
+                setDeclined(activity, true)
+            },
         )
     }
 
@@ -148,12 +164,19 @@ object BootstrapManager {
 
     private fun launch(activity: Activity, refresh: () -> Unit) {
         val now = System.currentTimeMillis()
-        if (now - lastLaunchAt < 8_000 || SessionService.bootstrapRunning) return
+        if (now - lastLaunchAt < 8_000 || SessionService.bootstrapRunning) {
+            // 防重入期间也把进度窗亮出来，让用户知道还在装
+            InstallProgressDialog.show(activity)
+            return
+        }
         lastLaunchAt = now
+        AppLog.i("BOOT", "启动 ACTION_BOOTSTRAP 前台服务")
         val i = Intent(activity, SessionService::class.java)
             .setAction(SessionService.ACTION_BOOTSTRAP)
         if (Build.VERSION.SDK_INT >= 26) activity.startForegroundService(i)
         else activity.startService(i)
+        // 通知栏走进度的同时，应用内也弹一个窗口
+        InstallProgressDialog.show(activity)
         refresh()
     }
 }

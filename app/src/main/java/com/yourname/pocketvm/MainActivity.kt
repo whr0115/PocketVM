@@ -51,12 +51,15 @@ class MainActivity : Activity() {
     private var textMode = false
     private var drawerOpen = false
     private var infoShown = false
+    private var drawerWidthPx = 0
 
     private data class Entry(val icon: String, val title: String, val sub: String, val run: () -> Unit)
     private data class Group(val name: String, val entries: List<Entry>)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppLog.init(this)   // ★ 一启动就写 TXT 日志，普通用户在文件管理器里能直接找到
+        AppLog.i("UI", "MainActivity.onCreate")
         setContentView(R.layout.activity_main)
 
         drawer = findViewById(R.id.drawer)
@@ -74,6 +77,15 @@ class MainActivity : Activity() {
         status = findViewById(R.id.status)
         filePath = findViewById(R.id.filePath)
         keyBarScroll = findViewById(R.id.keyBarScroll)
+
+        // 窄屏适配：抽屉最多 292dp，且至少给右侧留 40dp，避免小屏上整个盖住 / 文字被裁
+        val dm = resources.displayMetrics
+        drawerWidthPx = minOf(
+            (292 * dm.density).toInt(),
+            (dm.widthPixels - 40 * dm.density).toInt().coerceAtLeast((220 * dm.density).toInt())
+        )
+        drawer.layoutParams.width = drawerWidthPx
+        drawer.translationX = -drawerWidthPx.toFloat()
 
         // ---- 多功能键盘 ----
         extraKeys = ExtraKeyBar(this, findViewById(R.id.keyBar)) { s ->
@@ -191,6 +203,7 @@ class MainActivity : Activity() {
                 },
             )),
             Group("工具", listOf(
+                Entry("📄", "运行日志", "TXT · logs/ 与 Download/ 都能找到") { showLogs() },
                 Entry("🔋", "保活设置", "关电池优化 / 开自启动") { openBatterySettings() },
                 Entry("🔍", "设备自检", "Android / 内核 / 页大小") { deviceInfo() },
                 Entry("❓", "关于", "版本与目录说明") { about() },
@@ -228,12 +241,20 @@ class MainActivity : Activity() {
             text = e.title
             textSize = 14f
             setTextColor(Color.parseColor("#E4EDF6"))
-        })
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT))
         texts.addView(TextView(this@MainActivity).apply {
             text = e.sub
             textSize = 10f
             setTextColor(Color.parseColor("#728699"))
-        })
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT))
         addView(texts, LinearLayout.LayoutParams(0,
             LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
     }
@@ -249,8 +270,9 @@ class MainActivity : Activity() {
     private fun setDrawer(open: Boolean) {
         drawerOpen = open
         drawerMask.visibility = if (open) View.VISIBLE else View.GONE
-        val x = if (open) 0f else -300f * resources.displayMetrics.density
-        drawer.animate().translationX(x).setDuration(220).start()
+        val w = if (drawerWidthPx > 0) drawerWidthPx.toFloat()
+            else (292 * resources.displayMetrics.density)
+        drawer.animate().translationX(if (open) 0f else -w).setDuration(220).start()
     }
 
     private fun showPanel(files: Boolean) {
@@ -258,6 +280,29 @@ class MainActivity : Activity() {
         filePanel.visibility = if (files) View.VISIBLE else View.GONE
         subtitle.text = if (files) "文件管理 · /sdcard/PocketVM" else "Linux 容器 · xterm.js"
         if (files) browser.show() else if (!textMode) renderer.fit()
+    }
+
+    /** 供进度弹窗「查看日志」调用：切到文件管理并定位 logs/ */
+    fun showLogs() {
+        setDrawer(false)
+        showPanel(files = true)
+        browser.jump("logs")
+        status.text = "运行日志：" + (AppLog.primary()?.absolutePath ?: "尚未生成")
+        AppLog.i("UI", "打开运行日志目录")
+    }
+
+    /** 长文本弹窗统一放 ScrollView，小屏不会被裁掉下半截 */
+    private fun scrollText(text: String): android.widget.ScrollView {
+        val tv = TextView(this).apply {
+            this.text = text
+            textSize = 12f
+            setTextColor(Color.parseColor("#C8D8E8"))
+            setTextIsSelectable(true)
+        }
+        return android.widget.ScrollView(this).apply {
+            setPadding(22, 14, 22, 10)
+            addView(tv)
+        }
     }
 
     @Deprecated("Deprecated in Java")
@@ -272,11 +317,12 @@ class MainActivity : Activity() {
     private fun appendSystemInfo() {
         if (infoShown) return
         infoShown = true
-        val info = "PocketVM 0.1.5 · xterm.js 终端\r\n" +
+        val info = "PocketVM 0.1.6 · xterm.js 终端\r\n" +
             "rootfs: ${RootfsSource.DISTRO_LABEL}\r\n" +
             "系统源: ${DownloadPrefs.currentLabel(this, MirrorKind.ROOTFS)}\r\n" +
-            "proot : ${DownloadPrefs.currentLabel(this, MirrorKind.PROOT)}\r\n" +
-            "共享目录: /sdcard/PocketVM （☰ 侧栏 → 文件管理）\r\n\r\n"
+            "proot : 内置整包优先 / 备用源 ${DownloadPrefs.currentLabel(this, MirrorKind.PROOT)}\r\n" +
+            "共享目录: /sdcard/PocketVM （☰ 侧栏 → 文件管理）\r\n" +
+            "运行日志: /sdcard/Download/PocketVM-运行日志.txt\r\n\r\n"
         renderer.feed(info.toByteArray(Charsets.UTF_8))
         ansi.feed(info)
         if (textMode) textOutput.text = ansi.snapshot()
@@ -314,8 +360,9 @@ class MainActivity : Activity() {
         val net = "源:" + DownloadPrefs.currentLabel(this, MirrorKind.ROOTFS)
         val boot = if (BootstrapManager.isDone(this)) "已装好" else "待一键装好"
         val short = "$sys · $p · $net · $boot"
+        // 完整状态放底部（可换行），顶栏 / 抽屉只放短版，窄屏不会被挤出屏幕
         status.text = short + " · " + StorageManager.statusText(this)
-        chipStatus.text = "● " + short
+        chipStatus.text = "● " + if (BootstrapManager.isDone(this)) "已装好" else boot
         drawerState.text = "● " + short
     }
 
@@ -463,7 +510,7 @@ class MainActivity : Activity() {
         val kvm = if (File("/dev/kvm").exists()) "存在" else "无"
         AlertDialog.Builder(this)
             .setTitle("设备自检")
-            .setMessage(
+            .setView(scrollText(
                 "Android ${Build.VERSION.RELEASE} / SDK ${Build.VERSION.SDK_INT}\n" +
                 "ABI: ${Build.SUPPORTED_ABIS.joinToString()}\n" +
                 "内核页大小: $page ${if (page == "16384") "（16KB 页）" else ""}\n" +
@@ -473,20 +520,23 @@ class MainActivity : Activity() {
                 "Viewer 页面: ${if (File(StorageManager.resolve(this), "config/vnc-viewer/index.html").exists()) "已放置" else "未放置（WS 桥不启用）"}\n" +
                 "自定义客户端: $vncClient\n" +
                 "共享目录: ${StorageManager.resolve(this).absolutePath}\n" +
-                "公共存储: ${if (StorageManager.isPublic(this)) "可用" else "未授权（数据仍会丢）"}")
+                "公共存储: ${if (StorageManager.isPublic(this)) "可用" else "未授权（数据仍会丢）"}"))
             .setPositiveButton("知道了", null).show()
     }
 
     private fun about() {
         AlertDialog.Builder(this)
             .setTitle("关于 PocketVM")
-            .setMessage(
+            .setView(scrollText(
                 "自研 Android Linux 容器：PTY + PRoot + Ubuntu ARM64。\n\n" +
                 "左侧抽屉是功能，右侧可切到文件管理（/sdcard/PocketVM）。\n" +
-                "下载系统 / proot 前会先测各镜像延迟与网速，含官方主站。\n" +
-                "桌面走 TigerVNC，App 只给地址（${VncClientHelper.ADDRESS} / ${VncClientHelper.VIEWER_URL}），不绑定任何 VNC 客户端。\n" +
-                "把自己的 Viewer 页面放进 config/vnc-viewer/ 就会自动多一条 WebSocket 通道。\n\n" +
-                "源码：whr0115/PocketVM（private）")
+                "装上 APK 后连网 + 给存储权限，只选一次下载源，其余全自动装完。\n" +
+                "proot 整包已内置在 APK 里，国内连不上镜像也能装。\n" +
+                "桌面走 TigerVNC，App 只给地址（${VncClientHelper.ADDRESS} / ${VncClientHelper.VIEWER_URL}），不绑定任何 VNC 客户端。\n\n" +
+                "运行日志（TXT）：\n" +
+                "  /sdcard/PocketVM/logs/PocketVM-运行日志.txt\n" +
+                "  /sdcard/Download/PocketVM-运行日志.txt\n\n" +
+                "源码：whr0115/PocketVM（private）"))
             .setPositiveButton("关闭", null).show()
     }
 
@@ -509,6 +559,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        AppLog.i("UI", "onResume · 公共存储=${StorageManager.isPublic(this)}")
         refreshStatus()
         if (!textMode && filePanel.visibility != View.VISIBLE) renderer.fit()
         // 从「所有文件访问权限」设置页返回时，自动接着往下装
@@ -516,6 +567,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        AppLog.i("UI", "onDestroy")
         SessionService.outputSink = null
         SessionService.rawOutputSink = null
         SessionService.exitSink = null
