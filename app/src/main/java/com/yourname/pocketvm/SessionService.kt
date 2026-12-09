@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import java.io.File
 
 /**
  * 前台服务 + WakeLock。下载、解压、会话都放在这里，切到后台也不会被

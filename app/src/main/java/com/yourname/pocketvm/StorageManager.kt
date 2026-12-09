@@ -23,7 +23,7 @@ import java.io.File
  *     config/           sources.list、start-desktop.sh（可在手机上直接改）
  *     downloads/        rootfs / proot 安装包缓存
  *
- * 例外：proot 与 loader **必须留在 App 私有 files/** —— /sdcard 通常是 noexec 挂载，
+ * 例外：proot 与 loader 必须留在 App 私有 files/ 目录 —— /sdcard 通常是 noexec 挂载，
  * 放过去 exec 会 Permission denied。它们只有 200 KB，重装后重下一次即可。
  */
 object StorageManager {

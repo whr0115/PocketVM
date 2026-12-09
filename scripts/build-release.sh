@@ -194,6 +194,23 @@ write_local_properties() {
   printf 'sdk.dir=%s\n' "$ANDROID_SDK_ROOT" > "$ROOT/local.properties"
 }
 
+# 构建前先同步远端，避免基于过期代码构建（推送冲突时也更容易处理）
+sync_remote() {
+  [ -d "$ROOT/.git" ] || return 0
+  [ "$DO_PUSH" -eq 1 ] || return 0
+  [ -n "$GITHUB_TOKEN" ] || return 0
+  local auth
+  auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
+  if ! git -c http.extraHeader="Authorization: Basic $auth" fetch origin main >/dev/null 2>&1; then
+    warn "同步远端失败，继续使用本地代码"
+    return 0
+  fi
+  if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
+    log "拉取远端 main 最新提交 ..."
+    git -c http.extraHeader="Authorization: Basic $auth" pull --rebase origin main
+  fi
+}
+
 # ---------- 版本号 +1 ----------
 bump_version() {
   local result
@@ -349,6 +366,7 @@ setup_gradle_proxy
 ensure_gradle
 ensure_android_sdk
 write_local_properties
+sync_remote
 bump_version
 build_apk
 commit_and_push
