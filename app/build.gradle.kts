@@ -26,7 +26,7 @@ android {
     }
 
     // ★ 单一固定签名：debug / release 共用 keystore/pocketvm-release.jks。
-    //   密钥不随本仓库分发，./build.sh 会从私有 signature-key 仓库
+    //   密钥不随本仓库分发，scripts/build-release.sh 会从私有 signature-key 仓库
     //   自动下载到该路径；任何机器产出的 APK 签名都一致，可直接覆盖安装。
     signingConfigs {
         create("pocketvm") {

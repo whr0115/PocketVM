@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -62,17 +61,19 @@ class MainActivity : Activity() {
 
     // ---- 侧栏收纳：可折叠分组 + 常用功能宫格 ----
     private val groupBodies = linkedMapOf<String, LinearLayout>()
+    private val groupCards = linkedMapOf<String, LinearLayout>()
     private val groupArrows = linkedMapOf<String, TextView>()
     private val groupExpanded = linkedMapOf<String, Boolean>()
     private val groupSections = mutableListOf<View>()
     private lateinit var quickBody: LinearLayout
+    private lateinit var quickCard: LinearLayout
     private lateinit var quickArrow: TextView
     private var quickExpanded = true
     private var menuMode = MenuMode.PROGRAM
 
     private data class Entry(val icon: String, val title: String, val sub: String, val run: () -> Unit)
     private data class Group(val name: String, val entries: List<Entry>)
-    private data class Quick(val icon: String, val title: String, val color: String, val run: () -> Unit)
+    private data class Quick(val glyph: Glyph, val title: String, val color: String, val run: () -> Unit)
 
     /** 以后加菜单视图：往这个枚举里加一项，再在 applyMenuMode() 里写一句规则即可 */
     private enum class MenuMode(val label: String) {
@@ -148,7 +149,7 @@ class MainActivity : Activity() {
         findViewById<TextView>(R.id.btnSend).setOnClickListener { send() }
         input.setOnEditorActionListener { _, _, _ -> send(); true }
 
-        drawerVersionText.text = "0.1.8 · 0.1.8"
+        drawerVersionText.text = "0.1.9 · 0.1.9"
         drawerVersion.setOnClickListener { setDrawer(false); handler.postDelayed({ about() }, 180) }
         drawerMenuRow.setOnClickListener { showMenuModeDialog() }
         menuMode = try {
@@ -203,7 +204,8 @@ class MainActivity : Activity() {
      *   空着的 Group 就是收纳位，会显示「暂无功能」提示。
      */
     private fun buildDrawer() {
-        groupBodies.clear(); groupArrows.clear(); groupExpanded.clear(); groupSections.clear()
+        groupBodies.clear(); groupCards.clear(); groupArrows.clear()
+        groupExpanded.clear(); groupSections.clear()
         menuList.removeAllViews()
 
         val groups = listOf(
@@ -216,26 +218,27 @@ class MainActivity : Activity() {
                 Entry("⟳", "重装 rootfs", "只换系统，home 里的代码不丢") { confirmReinstall() },
             )),
             Group("环境与下载", listOf(
-                Entry("⬇", "下载 proot", "175 KB，先测速再选源") { downloadProot() },
-                Entry("📥", "导入 proot", "选已下好的 .tar.gz 整包") { pickProot() },
-                Entry("🌐", "系统镜像测速", "rootfs 直链延迟 / 网速") {
-                    MirrorPicker.show(this, MirrorKind.ROOTFS) { p ->
-                        appendSystem("[✓] 系统源已设为：${p.label}\n"); refreshStatus()
-                    }
+                Entry("◈", "选择系统", "迷你版 / 完整 Ubuntu / Windows，可多选") {
+                    chooseSystems()
                 },
-                Entry("🌐", "proot 镜像测速", "含 GitHub 官方主站") {
-                    MirrorPicker.show(this, MirrorKind.PROOT) { p ->
-                        appendSystem("[✓] proot 源已设为：${p.label}\n"); refreshStatus()
-                    }
-                },
-                Entry("🔀", "重选下载源", "一次弹窗重新测速并挑两类源") {
-                    BootstrapManager.manual(this, ::refreshStatus, chooseMirror = true)
-                },
+                Entry("🔀", "切换源", "只改下载偏好，不启动任何下载") { pickSourceOnly() },
                 Entry("↺", "重置一键安装", "清完成标记，从断点重跑（不删系统与代码）") {
                     confirmBootstrapReset()
                 },
-                Entry("💾", "存储权限", "开「所有文件访问权限」，卸载不丢") {
+                Entry("💾", "存储权限", "开「所有文件访问权限」，用户数据不丢") {
                     StorageManager.openPermissionSettings(this)
+                },
+            )),
+            Group("高级 / 下载工具", listOf(
+                Entry("⬇", "下载 proot", "175 KB · APK 已内置，一般不用点") { downloadProot() },
+                Entry("📥", "导入 proot", "选已下好的 .tar.gz 整包") { pickProot() },
+                Entry("🌐", "迷你版镜像测速", "Ubuntu base 直链延迟 / 网速") {
+                    MirrorPicker.show(this, MirrorKind.ROOTFS) { p ->
+                        appendSystem("[✓] 迷你版源已设为：${p.label}\n"); refreshStatus()
+                    }
+                },
+                Entry("🗂", "查看已下载镜像", "downloads/ 里的 ISO / Windows 包") {
+                    showPanel(files = true); browser.jump("downloads")
                 },
             )),
             Group("桌面 / VNC", listOf(
@@ -274,21 +277,20 @@ class MainActivity : Activity() {
         )
 
         val quicks = listOf(
-            Quick("🔀", "切换源", "#2E7D6B") {
-                BootstrapManager.manual(this, ::refreshStatus, chooseMirror = true)
-            },
-            Quick("📦", "容器切换", "#5A4B9C") { profileDialog() },
-            Quick("💾", "备份/恢复", "#2F6DB3") { backupRestoreDialog() },
-            Quick("⚡", "一键装好", "#B0792F") {
+            Quick(Glyph.LAYERS, "选择系统", "#2E7D6B") { chooseSystems() },
+            Quick(Glyph.SWITCH, "切换源", "#3A6E8F") { pickSourceOnly() },
+            Quick(Glyph.BOX, "容器切换", "#5A4B9C") { profileDialog() },
+            Quick(Glyph.BACKUP, "备份 / 恢复", "#2F6DB3") { backupRestoreDialog() },
+            Quick(Glyph.BOLT, "一键装好", "#B0792F") {
                 BootstrapManager.manual(this, ::refreshStatus, chooseMirror = false)
             },
-            Quick("🐧", "发行版本", "#3E7A4A") { distroDialog() },
-            Quick("🖥", "引擎 / Windows", "#7A3B3B") {
+            Quick(Glyph.PENGUIN, "发行版本", "#3E7A4A") { distroDialog() },
+            Quick(Glyph.MONITOR, "引擎 / Win", "#7A3B3B") {
                 reserved("Windows 引擎",
                     "第一版是 ARM64 同架构 PRoot 容器，不模拟 x86，不需要 QEMU。\n" +
                     "完整 Windows 系统要等第二版的引擎包：直链下载 + 校验 + 装私有目录。")
             },
-            Quick("⚙", "PocketVM 设置", "#4A6070") { settingsDialog() },
+            Quick(Glyph.GEAR, "PocketVM 设置", "#4A6070") { settingsDialog() },
         )
 
         // ---- 常用功能卡（可折叠，3 列宫格）----
@@ -296,6 +298,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             background = getDrawable(R.drawable.bg_card)
         }
+        quickCard = card
         val head = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -362,19 +365,8 @@ class MainActivity : Activity() {
         setOnClickListener { setDrawer(false); handler.postDelayed({ q.run() }, 180) }
 
         val size = dp(46)
-        val dot = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(Color.parseColor(q.color))
-            setSize(size, size)
-        }
-        addView(TextView(this@MainActivity).apply {
-            text = q.icon
-            textSize = 21f
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            background = dot
-            layoutParams = LinearLayout.LayoutParams(size, size)
-        })
+        addView(GlyphIconView(this@MainActivity, q.glyph, q.color),
+            LinearLayout.LayoutParams(size, size))
         addView(TextView(this@MainActivity).apply {
             text = q.title
             textSize = 11f
@@ -394,6 +386,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             background = getDrawable(R.drawable.bg_card)
         }
+        groupCards[g.name] = wrap
         val head = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -439,9 +432,19 @@ class MainActivity : Activity() {
         setQuickExpanded(!quickExpanded)
     }
 
+    /**
+     * ★ v0.1.9：收起时把 body 从卡片里 removeView，而不是只设 GONE。
+     * 之前 GONE 仍留下整块空白（截图里「常用功能」「会话」收起后一大片空），
+     * 是嵌套 weight 的 LinearLayout 在部分 ROM 上的 measure 缓存问题。
+     * 直接从视图树摘掉最干净：收起后卡片只剩标题行，高度自然归零。
+     */
     private fun setQuickExpanded(v: Boolean) {
         quickExpanded = v
-        quickBody.visibility = if (v) View.VISIBLE else View.GONE
+        if (v) {
+            if (quickBody.parent == null) quickCard.addView(quickBody)
+        } else {
+            quickCard.removeView(quickBody)
+        }
         quickArrow.text = if (v) "∧" else "∨"
     }
 
@@ -457,7 +460,15 @@ class MainActivity : Activity() {
 
     private fun setGroupExpanded(name: String, v: Boolean) {
         groupExpanded[name] = v
-        groupBodies[name]?.visibility = if (v) View.VISIBLE else View.GONE
+        val body = groupBodies[name]
+        val card = groupCards[name]
+        if (body != null && card != null) {
+            if (v) {
+                if (body.parent == null) card.addView(body)
+            } else {
+                card.removeView(body)
+            }
+        }
         groupArrows[name]?.text = if (v) "∧" else "∨"
     }
 
@@ -465,7 +476,13 @@ class MainActivity : Activity() {
         drawerMenuLabel.text = "当前菜单: ${menuMode.label}"
         drawerMenuArrow.text = "∨"
         val showGroups = menuMode != MenuMode.QUICK_ONLY
-        groupSections.forEach { it.visibility = if (showGroups) View.VISIBLE else View.GONE }
+        groupSections.forEach { s ->
+            if (showGroups) {
+                if (s.parent == null) menuList.addView(s, cardLp())
+            } else {
+                menuList.removeView(s)
+            }
+        }
         when (menuMode) {
             MenuMode.EXPAND_ALL -> {
                 setQuickExpanded(true)
@@ -530,6 +547,28 @@ class MainActivity : Activity() {
     }
 
     // ---- 宫格里的几个小弹窗 ----
+
+    /** 宫格「选择系统」：先挑装哪些系统，确认后才开始下载 */
+    private fun chooseSystems() {
+        SystemChoiceWizard.show(this,
+            onGo = { kinds ->
+                appendSystem("[✓] 已选系统：" + kinds.joinToString(" + ") { it.label } + "\n")
+                AppLog.i("UI", "系统选择完成，开始一键安装")
+                BootstrapManager.manual(this, ::refreshStatus, chooseMirror = false)
+            },
+            onCancel = { }
+        )
+    }
+
+    /** 宫格「切换源」：只写偏好，绝不连带启动下载 */
+    private fun pickSourceOnly() {
+        MirrorPicker.show(this, MirrorKind.ROOTFS) { p ->
+            DownloadPrefs.setBase(this, MirrorKind.ROOTFS, p.base)
+            ImagePrefs.setPick(this, ImageKind.UBUNTU_MINI, p.base, p.probePath)
+            appendSystem("[✓] 下载源已设为：${p.label}（只改偏好，未开始下载）\n")
+            refreshStatus()
+        }
+    }
 
     private fun reserved(title: String, body: String) {
         AlertDialog.Builder(this)
@@ -853,7 +892,7 @@ class MainActivity : Activity() {
     private fun appendSystemInfo() {
         if (infoShown) return
         infoShown = true
-        val info = "PocketVM 0.1.8 · xterm.js 终端\r\n" +
+        val info = "PocketVM 0.1.9 · xterm.js 终端\r\n" +
             "rootfs: ${RootfsSource.DISTRO_LABEL}\r\n" +
             "系统源: ${DownloadPrefs.currentLabel(this, MirrorKind.ROOTFS)}\r\n" +
             "proot : 内置整包优先 / 备用源 ${DownloadPrefs.currentLabel(this, MirrorKind.PROOT)}\r\n" +

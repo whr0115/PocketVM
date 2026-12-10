@@ -13,8 +13,8 @@ object InstallState {
     val STEP_NAMES = listOf(
         "准备共享目录与内置文件",
         "安装 proot 引擎",
-        "下载 Ubuntu 系统",
-        "解包系统（apt 源 / DNS / CA）",
+        "下载所选系统",
+        "解包 Ubuntu 迷你版",
         "启动会话并安装工具链 / 桌面",
         "启动 VNC 与 WebSocket 桥",
     )

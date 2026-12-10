@@ -111,12 +111,12 @@ object BootstrapManager {
                 android.widget.Toast.LENGTH_LONG).show()
             return
         }
-        val needPick = DownloadPrefs.getBase(activity, MirrorKind.ROOTFS) == null ||
-            DownloadPrefs.getBase(activity, MirrorKind.PROOT) == null
+        // v0.1.9：首启先弹「选择系统」页（迷你版 / 完整 Ubuntu / Windows，可多选）。
+        // proot 已内置进 APK，不再单独问一次源。
+        val needPick = !ImagePrefs.hasChosen(activity)
         if (needPick) {
-            // 用户主动取消过选源窗就不再自动打扰；侧栏「一键装好」随时可重来
             if (!declined(activity)) {
-                AppLog.i("BOOT", "首次启动，弹出选源向导")
+                AppLog.i("BOOT", "首次启动，弹出系统选择向导")
                 startWizard(activity, refresh)
             }
         } else {
@@ -172,19 +172,18 @@ object BootstrapManager {
             .show()
     }
 
-    /** 唯一一次需要用户动手的弹窗：一次同时选系统源与 proot 源 */
+    /** 唯一一次需要用户动手的弹窗：先挑装哪些系统，再各自挑源 */
     fun startWizard(activity: Activity, refresh: () -> Unit) {
         // 取消也记一次，避免每次 onResume 都弹窗骚扰；侧栏「一键装好」随时可重来
-        BootstrapWizard.show(
+        SystemChoiceWizard.show(
             activity,
-            onGo = {
-                AppLog.i("BOOT", "已选源：系统=${DownloadPrefs.currentLabel(activity, MirrorKind.ROOTFS)} " +
-                    "· proot=${DownloadPrefs.currentLabel(activity, MirrorKind.PROOT)}")
+            onGo = { kinds ->
+                AppLog.i("BOOT", "已选系统：" + kinds.joinToString(" + ") { it.label })
                 setDeclined(activity, false)
                 launch(activity, refresh)
             },
             onCancel = {
-                AppLog.i("BOOT", "用户取消了选源窗，改为手动触发")
+                AppLog.i("BOOT", "用户取消了系统选择窗，改为手动触发")
                 setDeclined(activity, true)
             },
         )
@@ -198,8 +197,7 @@ object BootstrapManager {
                 android.widget.Toast.LENGTH_LONG).show()
             return
         }
-        if (chooseMirror || DownloadPrefs.getBase(activity, MirrorKind.ROOTFS) == null ||
-            DownloadPrefs.getBase(activity, MirrorKind.PROOT) == null) {
+        if (chooseMirror || !ImagePrefs.hasChosen(activity)) {
             startWizard(activity, refresh)
         } else {
             launch(activity, refresh)

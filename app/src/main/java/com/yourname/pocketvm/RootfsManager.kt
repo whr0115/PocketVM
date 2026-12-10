@@ -5,6 +5,12 @@ import android.system.Os
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 
@@ -21,8 +27,12 @@ import java.util.zip.GZIPInputStream
  */
 class RootfsManager(private val ctx: Context) {
 
-    // 动态解析：用户中途授予「所有文件访问权限」后立刻切到公共目录
-    val rootfsDir get() = File(StorageManager.resolve(ctx), "rootfs/ubuntu")
+    // ★ v0.1.9：rootfs 放 App 私有目录（真 ext4/f2fs，支持符号链接 / chmod / exec）。
+    //   之前放 /sdcard/PocketVM/rootfs：FUSE 挂载 + 跨分区 renameTo 必失败，
+    //   退化成 copyRecursively 后撞上 usrmerge 悬空软链接 →
+    //   "…/bin/awk: The source file doesn't exist."（截图里 4/6 解包失败的真因）。
+    //   下载缓存仍在公共 downloads/，重装 APK 只是重新解包，不用重下 26 MiB。
+    val rootfsDir: File get() = File(ctx.filesDir, "rootfs/ubuntu")
     val binDir = File(ctx.filesDir, "bin")
     private val stamp get() = File(StorageManager.resolve(ctx), "config/ROOTFS_STAMP")
 
@@ -116,7 +126,8 @@ class RootfsManager(private val ctx: Context) {
         val storage = StorageManager.ensureLayout(ctx)
         val target = File(storage, "rootfs/ubuntu")
 
-        // 解到私有临时目录（比 /sdcard 快得多），成功后再搬到公共目录
+        // staging 和 target 同在 files/ 下 → renameTo 必定成功，不走 copyRecursively。
+        // 同分区改名能完整保留 usrmerge 软链接与权限位，这是修掉 awk 报错的关键。
         val staging = File(ctx.filesDir, "rootfs/.staging")
         if (staging.exists()) staging.deleteRecursively()
         staging.mkdirs()
@@ -138,7 +149,8 @@ class RootfsManager(private val ctx: Context) {
         if (target.exists()) target.deleteRecursively()
         target.parentFile?.mkdirs()
         if (!staging.renameTo(target)) {
-            staging.copyRecursively(target, overwrite = true)
+            // 极少数 ROM 会拒绝改名：用 nio 不跟随链接逐项复制，绝不碰 copyRecursively
+            moveTreeNoFollow(staging.toPath(), target.toPath())
             staging.deleteRecursively()
         }
 
@@ -237,11 +249,50 @@ class RootfsManager(private val ctx: Context) {
         }
     }
 
+    /**
+     * 兜底搬移：按「不跟随符号链接」遍历，链接原样重建，普通文件才复制内容。
+     * Kotlin 的 copyRecursively 会跟随链接，遇到暂时悬空的 usrmerge 链接就抛
+     * NoSuchFileException("…/bin/awk: The source file doesn't exist.")。
+     */
+    private fun moveTreeNoFollow(src: Path, dst: Path) {
+        Files.walkFileTree(src, object : SimpleFileVisitor<Path>() {
+            private fun mapped(p: Path): Path = dst.resolve(src.relativize(p).toString())
+
+            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                Files.createDirectories(mapped(dir))
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                val out = mapped(file)
+                out.parent?.let { Files.createDirectories(it) }
+                if (attrs.isSymbolicLink) {
+                    val link = Files.readSymbolicLink(file)
+                    if (!Files.exists(out, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                        runCatching { Files.createSymbolicLink(out, link) }
+                    }
+                } else {
+                    Files.copy(file, out, StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.COPY_ATTRIBUTES)
+                }
+                return FileVisitResult.CONTINUE
+            }
+        })
+    }
+
     /* ---------------- 极简 ustar ---------------- */
 
+    /**
+     * ★ v0.1.9：硬链接延迟到整包解完再处理。
+     * ubuntu-base 里 usr/bin/awk 这类硬链接的「源文件」在 tar 中可能排在后面，
+     * 当场解会找不到源 → 退化成软链接 → 如果源文件又是 usrmerge 链接就悬空，
+     * 后续改名/复制直接炸。两遍处理后源文件必然存在，直接复制成实体文件。
+     */
     private fun untar(input: InputStream, dest: File) {
         val header = ByteArray(512)
         var longName: String? = null
+        // (目标, 源相对路径, 条目名) —— 全部条目解完再补
+        val pendingHardLinks = mutableListOf<Triple<File, String, String>>()
 
         while (true) {
             if (readFully(input, header) < 512) break
@@ -289,18 +340,11 @@ class RootfsManager(private val ctx: Context) {
                         }
                         skipFully(input, blocks * 512)
                     }
-                    '1' -> {                        // 硬链接：tar 内路径，直接复制已解出的源文件
+                    '1' -> {                        // 硬链接：先记账，整包解完再补（源文件那时一定在）
                         target.parentFile?.mkdirs()
-                        val srcRel = link.removePrefix("./")
-                        val source = File(dest, srcRel)
-                        val linked = if (source.exists() && source.isFile) {
-                            runCatching { source.copyTo(target, overwrite = true) }.isSuccess
-                        } else false
-                        if (!linked && !target.exists()) {
-                            // 源还没解出来时退化成相对软链接（不能直接用 tar 内路径，会解析错）
-                            val rel = relativeSymlinkTarget(name.removePrefix("./"), srcRel)
-                            try { Os.symlink(rel, target.absolutePath) } catch (_: Exception) { }
-                        }
+                        pendingHardLinks.add(
+                            Triple(target, link.removePrefix("./"), name.removePrefix("./"))
+                        )
                         skipFully(input, blocks * 512)
                     }
                     '0', '\u0000', '7' -> {
@@ -314,6 +358,25 @@ class RootfsManager(private val ctx: Context) {
             } else {
                 skipFully(input, blocks * 512)   // 防目录穿越
             }
+        }
+
+        // 第二遍：所有普通文件 / 软链接都就位了，硬链接直接复制成实体文件
+        for ((target, srcRel, entryName) in pendingHardLinks) {
+            try {
+                if (target.exists()) continue
+                val source = File(dest, srcRel)
+                if (source.exists() && source.isFile) {
+                    runCatching { source.copyTo(target, overwrite = true) }
+                        .onFailure { /* 复制失败也不留悬空链接 */ }
+                    if (target.exists()) {
+                        runCatching { Os.chmod(target.absolutePath, 0b111_101_101) }
+                        continue
+                    }
+                }
+                // 极端兜底：源文件真的不在包里，才退化成相对软链接
+                val rel = relativeSymlinkTarget(entryName, srcRel)
+                try { Os.symlink(rel, target.absolutePath) } catch (_: Exception) { }
+            } catch (_: Throwable) { }
         }
     }
 

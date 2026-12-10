@@ -39,6 +39,7 @@ class SessionService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var downloader: RootfsDownloader? = null
+    private var imageDownloader: ImageDownloader? = null
     private val main = Handler(Looper.getMainLooper())
 
     override fun onCreate() {
@@ -78,6 +79,7 @@ class SessionService : Service() {
         when (action) {
             ACTION_STOP -> {
                 downloader?.cancelled = true
+                imageDownloader?.cancelled = true
                 bootstrapRunning = false
                 stopAll()
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -136,48 +138,84 @@ class SessionService : Service() {
                     }
                 } else say("[proot] 已就绪，跳过")
 
-                // ③ rootfs（公共目录，已有则复用；.part 会自动断点续传）
-                stage(3, InstallState.TOTAL_STEPS, "下载 Ubuntu 系统")
-                if (mgr.isInstalled() && !force) {
-                    say("[rootfs] 复用已有系统：${mgr.rootfsDir.absolutePath}")
-                    AppLog.i("BOOT", "复用已有 rootfs，跳过下载")
-                } else if (hasBundledRootfs()) {
-                    say("[rootfs] 从 APK assets 解包…")
-                    mgr.installFromAssets()
-                } else {
-                    say("[rootfs] ${RootfsSource.DISTRO_LABEL} · 源：" +
-                        DownloadPrefs.currentLabel(this, MirrorKind.ROOTFS))
-                    val dl = RootfsDownloader(this).also { downloader = it }
-                    val tarGz = dl.download(force) { emit(it) }
-                    stage(4, InstallState.TOTAL_STEPS, "解包系统（写入 apt 源 / DNS / CA）")
-                    say("[rootfs] 校验通过，开始解包…")
-                    AppLog.i("BOOT", "开始解包 rootfs")
-                    mgr.installFromTarball(tarGz)
-                    AppLog.i("BOOT", "rootfs 解包完成")
+                // ③ 按「选择系统」页里勾选的结果逐个下载（可 1 / 2 / 3 个）
+                val selected = ImagePrefs.selected(this)
+                say("[选择] 本次安装：" + selected.joinToString(" + ") { it.label })
+                stage(3, InstallState.TOTAL_STEPS,
+                    "下载所选系统（${selected.size} 个）")
+                var miniReady = false
+
+                for (kind in ImageKind.values().filter { selected.contains(it) }) {
+                    when (kind) {
+                        ImageKind.UBUNTU_MINI -> {
+                            if (mgr.isInstalled() && !force) {
+                                say("[迷你版] 复用已有系统：${mgr.rootfsDir.absolutePath}")
+                                AppLog.i("BOOT", "复用已有 rootfs，跳过下载")
+                            } else if (hasBundledRootfs()) {
+                                say("[迷你版] 从 APK assets 解包…")
+                                mgr.installFromAssets()
+                            } else {
+                                say("[迷你版] ${RootfsSource.DISTRO_LABEL} · 源：" +
+                                    DownloadPrefs.currentLabel(this, MirrorKind.ROOTFS))
+                                val dl = RootfsDownloader(this).also { downloader = it }
+                                val tarGz = dl.download(force) { emit(it) }
+                                stage(4, InstallState.TOTAL_STEPS,
+                                    "解包 Ubuntu 迷你版（apt 源 / DNS / CA）")
+                                say("[迷你版] 校验通过，开始解包…")
+                                AppLog.i("BOOT", "开始解包 rootfs")
+                                mgr.installFromTarball(tarGz)
+                                AppLog.i("BOOT", "rootfs 解包完成")
+                                downloader = null
+                            }
+                            miniReady = true
+                        }
+                        else -> {
+                            // 完整 ISO / Windows 只下载归档，不解包、不启动
+                            say("[${kind.label}] ${kind.engine} → 只下载归档到 downloads/")
+                            val dl = ImageDownloader(this).also { imageDownloader = it }
+                            dl.download(kind,
+                                log = { s -> this@SessionService.say(s) },
+                                onProgress = { d, t -> emit(RootfsDownloader.Status.Progress(d, t)) })
+                            imageDownloader = null
+                        }
+                    }
                 }
                 // 重装 rootfs 后 config 可能被重写，再同步一次 assets
                 mgr.ensureViewerAssets()
 
-                // ④ 起会话；容器里的 bootstrap.sh 由注入命令触发
-                stage(5, InstallState.TOTAL_STEPS, "启动会话并安装工具链 / 桌面")
-                ensureDesktopBootstrapScript(storage)
-                if (session == null) startSession()
-                else injectBootstrapScript()   // 已有会话时 startSession 会直接 return
+                if (miniReady) {
+                    // ④ 起会话；容器里的 bootstrap.sh 由注入命令触发
+                    stage(5, InstallState.TOTAL_STEPS, "启动会话并安装工具链 / 桌面")
+                    ensureDesktopBootstrapScript(storage)
+                    if (session == null) startSession()
+                    else injectBootstrapScript()   // 已有会话时 startSession 会直接 return
 
-                // ⑤ 等容器内 bootstrap.sh 写出完成标记
-                stage(6, InstallState.TOTAL_STEPS, "启动 VNC 与 WebSocket 桥")
-                ok = waitForBootstrapDone(storage)
-                if (ok) {
+                    // ⑤ 等容器内 bootstrap.sh 写出完成标记
+                    stage(6, InstallState.TOTAL_STEPS, "启动 VNC 与 WebSocket 桥")
+                    ok = waitForBootstrapDone(storage)
+                    if (ok) {
+                        BootstrapManager.markDone(this)
+                        InstallState.done()
+                        updateNotification("已就绪 · 5901 / 6080")
+                        say("\n[✓] 全部装完：裸 RFB 127.0.0.1:5901 · 浏览器 http://127.0.0.1:6080/\n")
+                        AppLog.i("BOOT", "===== 一键安装完成 =====")
+                    } else {
+                        InstallState.fail("容器初始化未完成，重开 App 会从断点续跑")
+                        updateNotification("一键安装未完成，看终端日志")
+                        say("\n[!] 容器初始化超时或会话退出，重开 App 会自动从断点续跑\n")
+                        AppLog.w("BOOT", "===== 一键安装未完成，等待续跑 =====")
+                    }
+                } else {
+                    // 用户只勾了完整 Ubuntu / Windows：没有可启动的容器，如实收尾
+                    ok = true
                     BootstrapManager.markDone(this)
                     InstallState.done()
-                    updateNotification("已就绪 · 5901 / 6080")
-                    say("\n[✓] 全部装完：裸 RFB 127.0.0.1:5901 · 浏览器 http://127.0.0.1:6080/\n")
-                    AppLog.i("BOOT", "===== 一键安装完成 =====")
-                } else {
-                    InstallState.fail("容器初始化未完成，重开 App 会从断点续跑")
-                    updateNotification("一键安装未完成，看终端日志")
-                    say("\n[!] 容器初始化超时或会话退出，重开 App 会自动从断点续跑\n")
-                    AppLog.w("BOOT", "===== 一键安装未完成，等待续跑 =====")
+                    updateNotification("镜像已归档 · 等待对应引擎")
+                    say("\n[✓] 所选镜像已下载归档到 /sdcard/PocketVM/downloads/\n" +
+                        "[!] 本次没勾「Ubuntu 迷你版」，所以没有可启动的容器。\n" +
+                        "    完整 Ubuntu 需要「完整系统引擎」、Windows 需要第二版 QEMU 引擎；\n" +
+                        "    随时可在侧栏「选择系统」重新勾选迷你版。\n")
+                    AppLog.i("BOOT", "===== 镜像归档完成（无可运行容器）=====")
                 }
             } catch (e: InterruptedException) {
                 say("[已取消]")
@@ -191,6 +229,7 @@ class SessionService : Service() {
                 exitSink?.invoke(-1)
             } finally {
                 downloader = null
+                imageDownloader = null
                 bootstrapRunning = false
                 if (!ok && session == null) {
                     main.post {
@@ -306,6 +345,7 @@ class SessionService : Service() {
                 exitSink?.invoke(-1)
             } finally {
                 downloader = null
+                imageDownloader = null
                 if (!launched && session == null) {
                     main.post {
                         stopAll()
@@ -440,6 +480,7 @@ class SessionService : Service() {
         session?.stop()
         session = null
         downloader?.cancelled = true
+        imageDownloader?.cancelled = true
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
     }

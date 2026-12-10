@@ -33,6 +33,50 @@
 
 > 🔴 **第一次装这版必须卸载旧版再装**：因为旧版是 debug.keystore 签的，新版换了固定签名，Android 不允许不同签名覆盖。装之前先把 `/sdcard/PocketVM/` 备份一下（如果之前已经生成过）；**从这版往后就再也不用卸载了**。
 
+## 🔧 v0.1.9：修解包报错 + 下载前先选系统 + 侧栏收起/图标整理
+
+### 1. 修掉截图里 `4/6 解包系统` 的 `bin/awk: The source file doesn't exist.`
+
+**根因链**（不是下载坏了，校验是通过的）：
+- `rootfs` 放在 `/sdcard/PocketVM/rootfs/`，而 staging 在 `/data/user/0/.../files/rootfs/.staging` → **跨分区 `renameTo` 必然失败**
+- 退化到 `staging.copyRecursively(target)`；Kotlin 的 `copyRecursively` **会跟随符号链接**
+- ubuntu-base 是 usrmerge（`bin → usr/bin`），解包时源还没排到的硬链接被退化成软链接，暂时悬空 → 复制时抛 `NoSuchFileException: …/bin/awk: The source file doesn't exist.`
+
+**三处一起改**：
+| 改动 | 作用 |
+|---|---|
+| rootfs 落到 App 私有 `files/rootfs/ubuntu` | 同分区改名必定成功，符号链接 / 权限位 / exec 位完整保留；顺带修掉 FUSE 上 Gradle 缓存与文件锁的怪错 |
+| `untar` 硬链接**延迟到整包解完第二遍处理** | 源文件那时一定存在，直接复制成实体文件，不再产生悬空链接 |
+| 兜底搬移换成 `moveTreeNoFollow`（NIO 不跟随链接） | 极少数 ROM 拒绝改名时也不会再炸 |
+
+下载缓存仍在公共 `downloads/`，重装 APK 只是重新解包，**不用重下 26 MiB**。
+
+### 2. 下载之前新加一页：先选装哪些系统
+
+三套**可任意组合**（只选一个 / 选两个 / 三个全选），每套都列「官方主站 + 国内镜像」并并发测速：
+
+| 系统 | 体积 | 引擎 | 行为 |
+|---|---|---|---|
+| Ubuntu 迷你版 | 26 MiB | PRoot · **当前可用** | 解包 → 装工具链与桌面 → 直接能跑 |
+| 完整 Ubuntu | ~1.9 GiB | 完整系统引擎 · 第二版 | 下载归档到 `downloads/`，**不引导 ISO** |
+| Windows 映像 | 教学镜像 | QEMU 引擎 · 第二版 | 下载归档到 `downloads/`，**不模拟 x86** |
+
+**如实边界**：PocketVM 是用户态 PRoot 容器，不是整机虚拟机。后两类现在只负责「下载 + 校验 + 归档」，选择页和进度弹窗里都写明「等待对应引擎」，不会假装能启动。只勾了它们时安装会正常收尾，并提示「本次没有可启动的容器」。
+
+- 完整 Ubuntu 官方源 `cdimage.ubuntu.com/releases/22.04/release/ubuntu-22.04.5-live-server-arm64.iso`（官方目录已确认 1.9 G），国内列清华 / 阿里云 / 中科大 / 网易
+- Windows 列 ZeroTermux 下载站的 Win7 / WinXP 教学包，另留「自定义直链」输入框；教学镜像注明仅供学习研究、版权风险自担
+- ISO 不是 gzip，测速器按 `MirrorItem.gzip` 跳过 `1f8b` 魔数检查
+- 两类大文件都走断点续传，有 `SHA256SUMS` 就严格校验，没有就做大小 + 非 HTML 检查
+
+⚠️ 沙盒网关对这些域名统一返回 403，**我没能在这里实测通断**；App 里的测速弹窗会如实显示「✗ 连不上 / 返回网页」，开代理的用户选官方主站即可。别把「列出来了」当成「我验证过能下」。
+
+### 3. 侧栏这轮整理
+
+- **收起就是收起**：之前 `GONE` 在嵌套 weight 的 LinearLayout 上仍留整块空白（截图 2、3）。现在折叠直接 `removeView(body)`，展开再 `addView`，卡片收起后只剩标题行、高度归零
+- **图标重画**：去掉 emoji + 纯色圆，换成纯 Canvas 自绘的线性描边图标（切换 / 立方体 / 备份 / 闪电 / 企鹅 / 显示器 / 齿轮 / 终端 / 文件夹 / 层叠），配色和描边统一，学 ZeroTermux 那种克制风格，不引任何图片资源
+- **「切换源」和「下载」彻底分开**：宫格「切换源」只写偏好、**不启动任何下载**；新增宫格「选择系统」打开新向导；原先塞在「环境与下载」里的一堆下载按钮收进默认折叠的「高级 / 下载工具」组
+- proot 已内置进 APK，首启不再单独问一次源
+
 ## 🗂 v0.1.8：侧栏改成 ZeroTermux 那种「收纳式」
 
 对齐截图里的结构，但功能按 PocketVM 自己的来：
@@ -265,6 +309,11 @@ PocketVM/
 │   ├── BootstrapWizard.kt             # ★ 一次弹窗同时选系统源 + proot 源，并发测速
 │   ├── BootstrapManager.kt            # ★ 首启引导：权限 / 网络 / 完成标记 / 断点续跑
 │   ├── AppLog.kt                      # ★ 线程安全 TXT 日志 + 全局崩溃捕获 + 崩溃标记
+│   ├── ImageCatalog.kt                # 三套系统镜像目录（迷你 / 完整 Ubuntu / Windows）+ 选择偏好
+│   ├── ImageDownloader.kt             # GB 级 ISO / 教学镜像通用下载（断点续传 + 可选校验）
+│   ├── SystemChoiceWizard.kt          # 下载前的「选系统 + 选源 + 测速」页，可多选
+│   ├── GlyphIcon.kt                   # 纯 Canvas 自绘宫格图标，替代 emoji
+│   ├── RootfsManager.kt               # ★ 硬链接两遍解包 + 不跟随链接搬移（修 awk 报错）
 │   ├── InstallState.kt                # ★ 安装实时状态（几/6、文件名、总/已下、速度、断点）
 │   ├── InstallProgressDialog.kt       # ★ 应用内进度弹窗（与通知栏同步）
 │   ├── FileBrowser.kt                 # 右侧文件管理（横滑快捷栏 / logs 定位 / 文本预览）
@@ -278,7 +327,7 @@ PocketVM/
 │   ├── SessionService.kt              # ★ 前台服务：6 步一键流水线 + 会话自动起桌面
 │   └── MainActivity.kt                # 终端 UI / 首启引导 / 侧栏 / 桌面·VNC 菜单
 ├── profiles/linux-dev.json            # Profile 环境变量清单
-├── build.sh                           # 一键构建发布（自动装环境）
+├── scripts/build-release.sh           # 一键构建发布
 ├── tools/device-probe.sh              # adb 换机自检
 └── tools/fetch-rootfs.sh              # 可选：把 rootfs 塞进 assets（离线内置）
 ```
@@ -455,7 +504,7 @@ apt update && apt install -y build-essential git vim python3 cmake tmux \
 ### 4.4 构建
 
 - Android Studio（Ladybug 或更新）、JDK 17、**NDK 28.0.13004108**（`build.gradle.kts` 已锁死）/ AGP 8.5.1+、CMake
-- 一键构建发布脚本：`bash build.sh`
+- 一键构建发布脚本：`bash scripts/build-release.sh`
 - `compileSdk 35 / minSdk 26 / targetSdk 28`（**不要改成 35**，否则 proot 无法从私有目录 exec，见 4.2），纯 Kotlin + 少量 C，无第三方 UI 库
 - 首次 Sync 会编 `pty_bridge.c`；产物含 `.so`，上架 Android 15+ 必须过 16KB 对齐检查
 - `proot` 不参与 Gradle 构建，是运行时从 4.2 的直链下载/导入的独立二进制，APK 里没有它
@@ -499,7 +548,7 @@ Android 12 的 Phantom Process Killer 会 SIGKILL 后台子进程（`signal 9`�
 
 所以：
 
-- 有 `signature-key` 仓库权限的机器，`build.sh` 会自动取密钥，**签名完全一致**
+- 有 `signature-key` 仓库权限的机器，`scripts/build-release.sh` 会自动取密钥，**签名完全一致**
 - `adb install -r` / 直接点 APK 覆盖安装即可，**数据不丢**
 - SHA-256 证书指纹：`74:86:56:D2:5F:81:E3:87:FF:B0:C7:A5:CD:38:9C:41:27:C0:56:9F:D6:87:3F:C4:8E:57:0A:5D:55:36:3D:7C`
 

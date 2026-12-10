@@ -20,6 +20,8 @@ data class MirrorItem(
     val base: String,
     val probePath: String,
     val official: Boolean = false,
+    /** ISO / img 不是 gzip，测速时不校验 1f8b 魔数 */
+    val gzip: Boolean = true,
 )
 
 object MirrorCatalog {
@@ -206,8 +208,9 @@ object MirrorBench {
             }
             val sec = (System.nanoTime() - t0) / 1_000_000_000.0
             c.disconnect()
-            // 两个包都是 .tar.gz，头两字节必须是 1f 8b
-            if (head.size >= 2 && !(head[0] == 0x1f.toByte() && head[1] == 0x8b.toByte())) {
+            // .tar.gz 头两字节必须是 1f 8b；ISO / img 不做这个检查
+            if (item.gzip && head.size >= 2 &&
+                !(head[0] == 0x1f.toByte() && head[1] == 0x8b.toByte())) {
                 return BenchResult(item, latencyMs = latency, error = "不是 tar.gz（拿到网页）")
             }
             val kbps = if (sec > 0.001) read / 1024.0 / sec else 0.0

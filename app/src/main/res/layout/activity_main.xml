@@ -218,7 +218,7 @@
                 android:layout_width="0dp" android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:layout_marginLeft="10dp"
-                android:text="0.1.8 · 0.1.8" android:textSize="13sp"
+                android:text="0.1.9 · 0.1.9" android:textSize="13sp"
                 android:textColor="@color/text_main"
                 android:singleLine="true" android:ellipsize="end" />
             <TextView
@@ -303,7 +303,7 @@
 
         <TextView
             android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:text="v0.1.8 · 侧栏收纳 / 右侧终端 · 日志在 Download/"
+            android:text="v0.1.9 · 侧栏收纳 / 右侧终端 · 日志在 Download/"
             android:textSize="10sp" android:textColor="@color/text_dim"
             android:gravity="center"
             android:padding="10dp" />

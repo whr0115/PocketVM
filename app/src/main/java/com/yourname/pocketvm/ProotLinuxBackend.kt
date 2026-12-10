@@ -22,7 +22,8 @@ class ProotLinuxBackend(private val ctx: Context) : EngineBackend {
     private val prootBin get() = File(files, "bin/proot")
     private val prootLoader get() = File(files, "libexec/proot/loader")
     private val storage: File get() = StorageManager.resolve(ctx)
-    private val rootfs get() = File(storage, "rootfs/ubuntu")
+    // ★ 与 RootfsManager 对齐：系统本体在 App 私有目录（符号链接/权限位才完整）
+    private val rootfs get() = RootfsManager(ctx).rootfsDir
     private val home get() = File(storage, "home")
     private val shared get() = File(storage, "shared")
     private val hostTmp get() = File(files, "tmp")
