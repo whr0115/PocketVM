@@ -8,9 +8,13 @@
 #   4. 提交版本号变更并推送，然后创建 GitHub Release 并上传 APK
 #
 # 用法：
-#   GITHUB_TOKEN=github_pat_xxx ./scripts/build-release.sh
-#   GITHUB_TOKEN=github_pat_xxx ./scripts/build-release.sh --no-release
-#   ./scripts/build-release.sh --no-push --no-release   # 只本地构建
+#   ./build.sh                          # 构建 + 提交 + 发布 Release
+#   ./build.sh --no-release             # 只构建并推送，不发 Release
+#   ./build.sh --no-push --no-release   # 只本地构建
+#
+# GITHUB_TOKEN 可选来源（按顺序）：
+#   1. 环境变量 GITHUB_TOKEN
+#   2. 仓库根目录的 .github_token 文件（已在 .gitignore 中）
 #
 # 可用环境变量覆盖：
 #   GITHUB_REPO=whr0115/PocketVM   ANDROID_SDK_ROOT=/path/to/sdk
@@ -18,12 +22,15 @@
 #
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
 # ---------- 配置 ----------
 GITHUB_REPO="${GITHUB_REPO:-whr0115/PocketVM}"
 GITHUB_TOKEN="${GITHUB_TOKEN:-}"
+if [ -z "$GITHUB_TOKEN" ] && [ -f "$ROOT/.github_token" ]; then
+  GITHUB_TOKEN="$(tr -d '\r\n' < "$ROOT/.github_token")"
+fi
 ANDROID_API="${ANDROID_API:-35}"
 BUILD_TOOLS_VERSION="${BUILD_TOOLS_VERSION:-35.0.0}"
 NDK_VERSION="${NDK_VERSION:-28.0.13004108}"
@@ -36,11 +43,21 @@ KEY_REPO="${KEY_REPO:-whr0115/signature-key}"
 KEY_REMOTE_PATH="${KEY_REMOTE_PATH:-pocketVM.jks}"
 KEY_LOCAL="$ROOT/keystore/pocketvm-release.jks"
 
+# 自动复用当前沙箱里已有的 SDK / Gradle 缓存；换环境时回退到 $HOME 并自动安装
+if [ -z "${ANDROID_SDK_ROOT:-}" ] && [ -z "${ANDROID_HOME:-}" ] && [ -d /workspace/android-sdk ]; then
+  ANDROID_SDK_ROOT=/workspace/android-sdk
+fi
 ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/android-sdk}}"
 export ANDROID_SDK_ROOT
 export ANDROID_HOME="$ANDROID_SDK_ROOT"
 
 TOOLING_ROOT="${POCKETVM_TOOLING:-$HOME/.pocketvm-tooling}"
+if [ -z "${GRADLE_BIN:-}" ] && [ -x /workspace/gradle/gradle-8.7/bin/gradle ]; then
+  GRADLE_BIN=/workspace/gradle/gradle-8.7/bin/gradle
+fi
+if [ -z "${GRADLE_USER_HOME:-}" ] && [ -d /workspace/gradle-home ]; then
+  GRADLE_USER_HOME=/workspace/gradle-home
+fi
 GRADLE_USER_HOME="${GRADLE_USER_HOME:-$TOOLING_ROOT/gradle-user-home}"
 export GRADLE_USER_HOME
 

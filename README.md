@@ -278,7 +278,7 @@ PocketVM/
 │   ├── SessionService.kt              # ★ 前台服务：6 步一键流水线 + 会话自动起桌面
 │   └── MainActivity.kt                # 终端 UI / 首启引导 / 侧栏 / 桌面·VNC 菜单
 ├── profiles/linux-dev.json            # Profile 环境变量清单
-├── scripts/build-release.sh           # 一键构建发布
+├── build.sh                           # 一键构建发布（自动装环境）
 ├── tools/device-probe.sh              # adb 换机自检
 └── tools/fetch-rootfs.sh              # 可选：把 rootfs 塞进 assets（离线内置）
 ```
@@ -455,7 +455,7 @@ apt update && apt install -y build-essential git vim python3 cmake tmux \
 ### 4.4 构建
 
 - Android Studio（Ladybug 或更新）、JDK 17、**NDK 28.0.13004108**（`build.gradle.kts` 已锁死）/ AGP 8.5.1+、CMake
-- 一键构建发布脚本：`bash scripts/build-release.sh`
+- 一键构建发布脚本：`bash build.sh`
 - `compileSdk 35 / minSdk 26 / targetSdk 28`（**不要改成 35**，否则 proot 无法从私有目录 exec，见 4.2），纯 Kotlin + 少量 C，无第三方 UI 库
 - 首次 Sync 会编 `pty_bridge.c`；产物含 `.so`，上架 Android 15+ 必须过 16KB 对齐检查
 - `proot` 不参与 Gradle 构建，是运行时从 4.2 的直链下载/导入的独立二进制，APK 里没有它
@@ -499,7 +499,7 @@ Android 12 的 Phantom Process Killer 会 SIGKILL 后台子进程（`signal 9`�
 
 所以：
 
-- 有 `signature-key` 仓库权限的机器，`scripts/build-release.sh` 会自动取密钥，**签名完全一致**
+- 有 `signature-key` 仓库权限的机器，`build.sh` 会自动取密钥，**签名完全一致**
 - `adb install -r` / 直接点 APK 覆盖安装即可，**数据不丢**
 - SHA-256 证书指纹：`74:86:56:D2:5F:81:E3:87:FF:B0:C7:A5:CD:38:9C:41:27:C0:56:9F:D6:87:3F:C4:8E:57:0A:5D:55:36:3D:7C`
 

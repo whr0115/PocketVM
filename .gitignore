@@ -14,6 +14,9 @@ captures/
 *.keystore
 # 签名密钥不随本仓库分发，构建脚本会从私有 signature-key 仓库自动下载
 keystore/
+
+# 本地 GitHub token，供 ./build.sh 使用（绝不提交）
+.github_token
 .DS_Store
 
 # 构建脚本产出的 APK 与本地工具链
