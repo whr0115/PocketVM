@@ -149,7 +149,7 @@ class MainActivity : Activity() {
         findViewById<TextView>(R.id.btnSend).setOnClickListener { send() }
         input.setOnEditorActionListener { _, _, _ -> send(); true }
 
-        drawerVersionText.text = "0.1.9 · 0.1.9"
+        drawerVersionText.text = "0.2.0 · 0.2.0"
         drawerVersion.setOnClickListener { setDrawer(false); handler.postDelayed({ about() }, 180) }
         drawerMenuRow.setOnClickListener { showMenuModeDialog() }
         menuMode = try {
@@ -252,6 +252,32 @@ class MainActivity : Activity() {
                     sendCmd("vncserver -kill :1; [ -f /tmp/pocketvm-websockify.pid ] && kill $(cat /tmp/pocketvm-websockify.pid) 2>/dev/null; true")
                 },
             )),
+            Group("QEMU 虚拟机", listOf(
+                Entry("🖥", "打开 QEMU 面板", "选镜像 / 预设 / 内存，起整机") {
+                    QemuWizard.show(this)
+                },
+                Entry("⬇", "安装 / 更新引擎", "静态 QEMU 9.2 · 官方直链 + 加速源测速") {
+                    EngineInstallDialog.show(this) { refreshStatus() }
+                },
+                Entry("📡", "QEMU VNC 地址", "127.0.0.1:5902 · 与容器 5901 不冲突") {
+                    AlertDialog.Builder(this)
+                        .setTitle("QEMU 整机 · VNC 地址")
+                        .setMessage(QemuEngine.connectionInfo())
+                        .setPositiveButton("复制地址") { _, _ ->
+                            val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                                as android.content.ClipboardManager
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText(
+                                "QEMU VNC", QemuEngine.VNC_ADDRESS))
+                        }
+                        .setNegativeButton("关闭", null).show()
+                },
+                Entry("⏹", "停止 QEMU", "只关整机，容器会话保留") {
+                    startService(Intent(this, SessionService::class.java)
+                        .setAction(SessionService.ACTION_QEMU_STOP))
+                    QemuState.running = false
+                    refreshStatus()
+                },
+            )),
             Group("视图", listOf(
                 Entry("▤", "终端", "xterm.js · 颜色 / vim 全屏") { showPanel(files = false) },
                 Entry("📁", "文件管理", "/sdcard/PocketVM · 右侧浏览") { showPanel(files = true) },
@@ -285,11 +311,7 @@ class MainActivity : Activity() {
                 BootstrapManager.manual(this, ::refreshStatus, chooseMirror = false)
             },
             Quick(Glyph.PENGUIN, "发行版本", "#3E7A4A") { distroDialog() },
-            Quick(Glyph.MONITOR, "引擎 / Win", "#7A3B3B") {
-                reserved("Windows 引擎",
-                    "第一版是 ARM64 同架构 PRoot 容器，不模拟 x86，不需要 QEMU。\n" +
-                    "完整 Windows 系统要等第二版的引擎包：直链下载 + 校验 + 装私有目录。")
-            },
+            Quick(Glyph.MONITOR, "QEMU 整机", "#7A3B3B") { QemuWizard.show(this) },
             Quick(Glyph.GEAR, "PocketVM 设置", "#4A6070") { settingsDialog() },
         )
 
@@ -892,7 +914,7 @@ class MainActivity : Activity() {
     private fun appendSystemInfo() {
         if (infoShown) return
         infoShown = true
-        val info = "PocketVM 0.1.9 · xterm.js 终端\r\n" +
+        val info = "PocketVM 0.2.0 · xterm.js 终端\r\n" +
             "rootfs: ${RootfsSource.DISTRO_LABEL}\r\n" +
             "系统源: ${DownloadPrefs.currentLabel(this, MirrorKind.ROOTFS)}\r\n" +
             "proot : 内置整包优先 / 备用源 ${DownloadPrefs.currentLabel(this, MirrorKind.PROOT)}\r\n" +

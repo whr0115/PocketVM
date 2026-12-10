@@ -61,9 +61,9 @@ class RootfsManager(private val ctx: Context) {
         }
 
         val version = File(config, ".assets_version")
-        val current = "3"
+        val current = "4"   // v0.2.0：新增 qemu-setup.sh
         if (!version.exists() || version.readText().trim() != current) {
-            listOf("start-desktop.sh", "bootstrap.sh").forEach { name ->
+            listOf("start-desktop.sh", "bootstrap.sh", "qemu-setup.sh").forEach { name ->
                 copyAsset("config/$name", File(config, name))
             }
             version.writeText(current)

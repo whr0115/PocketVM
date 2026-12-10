@@ -46,7 +46,11 @@ object VncClientHelper {
         "   桌面脚本会自动起 websockify 桥，打开 $VIEWER_URL\n\n" +
         "起服务：侧栏「启动 VNC 桌面」\n" +
         "容器内：bash /mnt/host/config/start-desktop.sh\n" +
-        "停服务：vncserver -kill :1"
+        "停服务：vncserver -kill :1\n\n" +
+        "──────── QEMU 整机（另一套引擎）────────\n" +
+        "裸 RFB ：${QemuEngine.VNC_ADDRESS}\n" +
+        "浏览器 ：${QemuEngine.VIEWER_URL}（容器在线时自动起桥）\n" +
+        "侧栏「QEMU 虚拟机」里选镜像启动，两边端口不冲突。"
 
     private const val PREF = "pocketvm_vnc"
     private const val KEY_CUSTOM_PKG = "custom_pkg"
@@ -66,8 +70,9 @@ object VncClientHelper {
         val pkg = customPackage(activity)
         val canOpen = pkg.isNotEmpty() && isInstalled(activity, pkg)
         val items = arrayOf(
-            "复制裸 RFB 地址 · $ADDRESS",
+            "复制 PRoot 桌面 RFB · $ADDRESS",
             "复制浏览器 Viewer 网址 · $VIEWER_URL",
+            "复制 QEMU 整机 RFB · ${QemuEngine.VNC_ADDRESS}",
             if (canOpen) "打开我的客户端（$pkg）" else "设置客户端包名（可选，可留空）",
             "关闭",
         )
@@ -78,7 +83,8 @@ object VncClientHelper {
                 when (which) {
                     0 -> copy(activity, "VNC 地址", ADDRESS)
                     1 -> copy(activity, "Viewer 网址", VIEWER_URL)
-                    2 -> if (canOpen) openCustom(activity, pkg) else promptCustomPackage(activity)
+                    2 -> copy(activity, "QEMU VNC", QemuEngine.VNC_ADDRESS)
+                    3 -> if (canOpen) openCustom(activity, pkg) else promptCustomPackage(activity)
                 }
                 d.dismiss()
             }

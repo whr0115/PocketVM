@@ -6,13 +6,13 @@ import android.content.Context
  * 一键安装之前让用户先挑「要装哪些系统」。
  *
  * 三套镜像可任意组合（只选一个 / 选两个 / 三个全选）：
- *   ① Ubuntu 迷你版  26 MiB   → 当前 PRoot 引擎，装完直接能跑
- *   ② 完整 Ubuntu    1.9 GiB  → 官方 live-server arm64 ISO，归档等「完整系统引擎」
- *   ③ Windows 映像   教学包    → 归档等第二版 QEMU 引擎
+ *   ① Ubuntu 迷你版  26 MiB   → PRoot 容器，装完直接能跑
+ *   ② 完整 Ubuntu    1.9 GiB  → 官方 live-server arm64 ISO，QEMU 整机挂载
+ *   ③ Windows 映像   教学包    → 解出 vhd/qcow2 后由 QEMU 整机启动
  *
- * ★ 如实边界：PRoot 是用户态容器，不引导 ISO、不模拟 x86。
- *   后两类现在只负责「下载 + 校验 + 落盘到 downloads/」，不会假装能启动。
- *   选中它们时安装流水线会在日志和进度弹窗里明说「已归档，等待对应引擎」。
+ * ★ v0.2.0：勾了 ②/③ 时，一键安装会自动追加第 7 步「准备 QEMU 引擎」
+ *   （下载静态包 → 容器解包 → ELF 装私有目录）。TCG 软件模拟、无 KVM，
+ *   x86 Windows 为体验级速度，这一点在选择页与日志里都写明。
  */
 enum class ImageKind(
     val id: String,
@@ -21,6 +21,8 @@ enum class ImageKind(
     val sizeText: String,
     val engine: String,
     val runnable: Boolean,
+    /** 需要 QEMU 整机引擎（v0.2.0 已接入） */
+    val needsQemu: Boolean,
     val note: String,
 ) {
     UBUNTU_MINI(
@@ -29,7 +31,7 @@ enum class ImageKind(
         "ubuntu-base-22.04-base-arm64.tar.gz",
         "26 MiB · 解包约 72 MiB",
         "PRoot 容器 · 当前可用",
-        true,
+        true, false,
         "官方 ubuntu-base 最小 rootfs。共用手机内核、同架构零翻译，装完直接敲 gcc / git / vim。",
     ),
     UBUNTU_FULL(
@@ -37,20 +39,20 @@ enum class ImageKind(
         "完整 Ubuntu 系统",
         "ubuntu-22.04.5-live-server-arm64.iso",
         "约 1.9 GiB",
-        "完整系统引擎 · 第二版",
-        false,
-        "官方 22.04.5 live-server arm64 安装盘。下载归档到 downloads/，当前 PRoot 引擎不引导 ISO；" +
-            "等「完整系统引擎」接上后再挂载使用。",
+        "QEMU 整机 · 已接入",
+        false, true,
+        "官方 22.04.5 live-server arm64 安装盘。下载到 downloads/ 后，用 QEMU 整机预设" +
+            "「完整 Ubuntu arm64 ISO」挂载启动（TCG 模拟，无 KVM）。",
     ),
     WINDOWS(
         "windows",
         "Windows 映像",
         "win7P.tar.gz",
         "教学镜像 · 体积随包",
-        "QEMU 引擎 · 第二版",
-        false,
+        "QEMU 整机 · 已接入",
+        false, true,
         "ZeroTermux 下载站的 Win7 / WinXP 教学镜像包，仅供学习研究，版权风险自担。" +
-            "下载归档到 downloads/，需要第二版 QEMU 引擎才能启动。",
+            "下载后先在容器里 tar -xzf 解出 vhd/qcow2，再用 QEMU 预设启动。",
     ),
 }
 

@@ -8,7 +8,7 @@ package com.yourname.pocketvm
  */
 object InstallState {
 
-    const val TOTAL_STEPS = 6
+    const val TOTAL_STEPS = 7
 
     val STEP_NAMES = listOf(
         "准备共享目录与内置文件",
@@ -17,6 +17,7 @@ object InstallState {
         "解包 Ubuntu 迷你版",
         "启动会话并安装工具链 / 桌面",
         "启动 VNC 与 WebSocket 桥",
+        "准备 QEMU 整机引擎",
     )
 
     @Volatile var running = false

@@ -33,6 +33,54 @@
 
 > 🔴 **第一次装这版必须卸载旧版再装**：因为旧版是 debug.keystore 签的，新版换了固定签名，Android 不允许不同签名覆盖。装之前先把 `/sdcard/PocketVM/` 备份一下（如果之前已经生成过）；**从这版往后就再也不用卸载了**。
 
+## 🖥 v0.2.0：接入 QEMU 整机引擎，PRoot + QEMU 双引擎
+
+之前「选择系统」页里的完整 Ubuntu ISO 与 Windows 教学镜像只能归档、标着「等待对应引擎」，现在**引擎真的接上了**。
+
+### 引擎从哪来、怎么装
+
+用 **tomxi1997/qemu-static** 的「Android / arm64 全静态 QEMU 9.2」（`prefer_static`，vnc / qcow2 / sdl 全开）。选它是因为**静态链接、不依赖 Termux 的 `libtalloc` / `libandroid-shmem` / `$PREFIX`**——这正是 proot 动态版踩过的坑。
+
+| 包 | 体积 | 覆盖 |
+|---|---|---|
+| `qemu_All-202502132142.tar.xz` | 84 MB | 全架构（推荐，一次装齐） |
+| `qemu_x64-202502131801.tar.xz` | 30 MB | x86_64 / i386（只跑 Windows） |
+| `qemu_Arm-202502140155.tar.xz` | 37 MB | aarch64（只跑 arm64 Ubuntu） |
+| v2 `qemu_x64-202502120316.tar.xz` | 30 MB | 旧版备用 |
+
+**解包路径是关键**：包是 `.tar.xz`，App 侧只有 `java.util.zip` 解不了（没引 xz 库）。做法是下载到公共 `downloads/` 后，用**一次性 PRoot 进程**跑 `config/qemu-setup.sh`，借容器里的 GNU tar + `xz-utils` 解包，再把静态 ELF 拷回 App 私有 `files/qemu/bin/` 并 `chmod +x`。`targetSdk` 锁 28，私有目录允许 exec —— 和 proot 同一条已验证路径。
+
+刻意**不注入交互式终端**：`bootstrap.sh` 可能正在装 300 MB 依赖，命令会排队、轮询必然超时。一次性进程互不干扰。脚本还会把散落的固件（`bios-256k.bin` / `QEMU_EFI.fd` / `edk2-aarch64-code.fd` …）软链到 `qemu/firmware/` 供 `-L` / `-bios` 使用。
+
+### 四个整机预设
+
+| 预设 | 架构 / 机器 | 关键参数 |
+|---|---|---|
+| Windows 7 / 10 | x86_64 · q35 | `-cpu max` · 1536 MB · e1000 · `-boot order=dc` |
+| Windows XP | i386 · pc | pentium3 · 512 MB · cirrus + rtl8139 |
+| 完整 Ubuntu arm64 ISO | aarch64 · virt | `QEMU_EFI.fd` · virtio-blk · 同架构不翻译指令 |
+| 通用 x86_64 ISO / 磁盘 | x86_64 · q35 | virtio-net · 自动按扩展名选 qcow2/vpc/raw |
+
+一律 `-accel tcg,thread=multi`，**不写 `--enable-kvm`**——这台机没有 `/dev/kvm`。ISO 自动识别为光驱，qcow2/vhd/vmdk/img 自动挂 virtio-blk；arm64 virt 没有 IDE，光盘也走 virtio。
+
+### 与 PRoot 桌面并行、互不抢占
+
+| | PRoot 容器桌面 | QEMU 整机桌面 |
+|---|---|---|
+| VNC | `127.0.0.1:5901` | `127.0.0.1:5902` |
+| 浏览器桥 | `6080` | `6081`（容器在线时自动起 websockify） |
+
+侧栏新增「QEMU 虚拟机」分组：打开面板（选镜像 / 预设 / 内存）、安装引擎、复制地址、停止整机。宫格「QEMU 整机」直达面板。「VNC 连接地址」弹窗同时给两套地址。
+
+**一键安装的联动**：勾了完整 Ubuntu / Windows 时，流水线自动追加第 7 步「准备 QEMU 引擎」；如果只勾整机镜像而没勾迷你版，会**自动补装一份 Ubuntu 迷你版**——因为解包 `.tar.xz` 需要容器。引擎装失败只警告，不把已经可用的容器桌面判成失败。
+
+### 如实边界
+
+- **TCG 软件模拟、无 KVM**：x86 Windows 是指令级逐条翻译，开机很慢，体验级；arm64 Ubuntu 虽同架构不翻译指令，但仍要模拟整机设备，也快不起来。
+- 沙盒网关对 GitHub release / 国内镜像 / 下载站统一 403，**这些直链我没能实测通断**。App 里「安装引擎」弹窗会逐条测速并如实显示 `✗ 连不上 / 返回网页`，开代理的用户选官方直链即可。别把「列出来了」当成「验证过能下」。
+- 教学镜像是 `.tar.gz` 包，需先在容器里 `tar -xzf` 解出里面的 vhd / qcow2 才会出现在镜像列表里；教学包注明仅供学习研究，版权风险自担。
+- 没有 Android SDK/NDK，这版仍是**静态校验 + 逐字节回读**，没跑真编译和真机启动。
+
 ## 🔧 v0.1.9：修解包报错 + 下载前先选系统 + 侧栏收起/图标整理
 
 ### 1. 修掉截图里 `4/6 解包系统` 的 `bin/awk: The source file doesn't exist.`
@@ -313,6 +361,10 @@ PocketVM/
 │   ├── ImageDownloader.kt             # GB 级 ISO / 教学镜像通用下载（断点续传 + 可选校验）
 │   ├── SystemChoiceWizard.kt          # 下载前的「选系统 + 选源 + 测速」页，可多选
 │   ├── GlyphIcon.kt                   # 纯 Canvas 自绘宫格图标，替代 emoji
+│   ├── QemuEngine.kt                  # ★ 整机预设 / 命令拼装 / 静态 ELF 安装 / 镜像扫描
+│   ├── QemuEngineDownloader.kt        # QEMU 静态包直链 + 断点续传 + 多源测速
+│   ├── QemuWizard.kt                  # QEMU 面板 + 引擎安装选源弹窗
+│   ├── config/qemu-setup.sh           # 容器内 tar -xJf 解包 + 固件软链（assets/）
 │   ├── RootfsManager.kt               # ★ 硬链接两遍解包 + 不跟随链接搬移（修 awk 报错）
 │   ├── InstallState.kt                # ★ 安装实时状态（几/6、文件名、总/已下、速度、断点）
 │   ├── InstallProgressDialog.kt       # ★ 应用内进度弹窗（与通知栏同步）

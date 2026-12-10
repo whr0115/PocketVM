@@ -63,8 +63,10 @@ object SystemChoiceWizard {
         root.addView(TextView(activity).apply {
             text = "先选要装哪些系统，再给每套挑一个下载源。\n" +
                 "可只选一个、选两个、或三个全选。\n\n" +
-                "⚠ 迷你版是现在就能跑的 PRoot 容器；完整 Ubuntu 与 Windows 映像" +
-                "会下载并归档到 downloads/，但当前引擎不引导 ISO / 不模拟 x86，需等对应引擎。"
+                "迷你版 = PRoot 容器，装完直接跑；\n" +
+                "完整 Ubuntu / Windows 映像 = QEMU 整机（v0.2.0 已接入），" +
+                "勾了会自动追加一步下载并装好 QEMU 引擎。\n" +
+                "⚠ TCG 软件模拟、无 KVM，x86 Windows 为体验级速度。"
             setTextColor(Color.parseColor("#8FA3B8"))
             textSize = 12f
             setPadding(dp(6), dp(4), dp(6), dp(14))
