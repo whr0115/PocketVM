@@ -12,6 +12,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import java.io.File
+import java.io.IOException
 
 /**
  * 前台服务 + WakeLock。下载、解压、一键安装、会话都放在这里，
