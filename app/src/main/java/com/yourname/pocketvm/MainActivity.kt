@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -31,6 +32,12 @@ class MainActivity : Activity() {
     private lateinit var drawerMask: View
     private lateinit var menuList: LinearLayout
     private lateinit var drawerState: TextView
+    private lateinit var drawerVersion: LinearLayout
+    private lateinit var drawerVersionText: TextView
+    private lateinit var drawerIp: TextView
+    private lateinit var drawerMenuRow: LinearLayout
+    private lateinit var drawerMenuLabel: TextView
+    private lateinit var drawerMenuArrow: TextView
     private lateinit var chipStatus: TextView
     private lateinit var subtitle: TextView
     private lateinit var termPanel: LinearLayout
@@ -53,8 +60,25 @@ class MainActivity : Activity() {
     private var infoShown = false
     private var drawerWidthPx = 0
 
+    // ---- 侧栏收纳：可折叠分组 + 常用功能宫格 ----
+    private val groupBodies = linkedMapOf<String, LinearLayout>()
+    private val groupArrows = linkedMapOf<String, TextView>()
+    private val groupExpanded = linkedMapOf<String, Boolean>()
+    private val groupSections = mutableListOf<View>()
+    private lateinit var quickBody: LinearLayout
+    private lateinit var quickArrow: TextView
+    private var quickExpanded = true
+    private var menuMode = MenuMode.PROGRAM
+
     private data class Entry(val icon: String, val title: String, val sub: String, val run: () -> Unit)
     private data class Group(val name: String, val entries: List<Entry>)
+    private data class Quick(val icon: String, val title: String, val color: String, val run: () -> Unit)
+
+    /** 以后加菜单视图：往这个枚举里加一项，再在 applyMenuMode() 里写一句规则即可 */
+    private enum class MenuMode(val label: String) {
+        PROGRAM("程序菜单"), EXPAND_ALL("全部展开"),
+        COLLAPSE_ALL("全部收起"), QUICK_ONLY("仅常用功能"),
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,6 +90,12 @@ class MainActivity : Activity() {
         drawerMask = findViewById(R.id.drawerMask)
         menuList = findViewById(R.id.menuList)
         drawerState = findViewById(R.id.drawerState)
+        drawerVersion = findViewById(R.id.drawerVersion)
+        drawerVersionText = findViewById(R.id.drawerVersionText)
+        drawerIp = findViewById(R.id.drawerIp)
+        drawerMenuRow = findViewById(R.id.drawerMenuRow)
+        drawerMenuLabel = findViewById(R.id.drawerMenuLabel)
+        drawerMenuArrow = findViewById(R.id.drawerMenuArrow)
         chipStatus = findViewById(R.id.chipStatus)
         subtitle = findViewById(R.id.subtitle)
         termPanel = findViewById(R.id.termPanel)
@@ -117,7 +147,16 @@ class MainActivity : Activity() {
         drawerMask.setOnClickListener { setDrawer(false) }
         findViewById<TextView>(R.id.btnSend).setOnClickListener { send() }
         input.setOnEditorActionListener { _, _, _ -> send(); true }
+
+        drawerVersionText.text = "0.1.8 · 0.1.8"
+        drawerVersion.setOnClickListener { setDrawer(false); handler.postDelayed({ about() }, 180) }
+        drawerMenuRow.setOnClickListener { showMenuModeDialog() }
+        menuMode = try {
+            MenuMode.valueOf(getSharedPreferences("pocketvm_ui", MODE_PRIVATE)
+                .getString("menu_mode", MenuMode.PROGRAM.name) ?: MenuMode.PROGRAM.name)
+        } catch (_: Throwable) { MenuMode.PROGRAM }
         buildDrawer()
+        refreshDrawerIp()
 
         // ---- 服务回调 ----
         fun safePost(block: () -> Unit) = handler.post {
@@ -154,7 +193,19 @@ class MainActivity : Activity() {
 
     // ==================== 侧边栏 ====================
 
+    /**
+     * 侧栏 = 常用功能宫格 + 一串可折叠分组。
+     *
+     * ★ 以后加功能只要做两件事之一：
+     *    · 往下面的 groups 里给某个 Group 的 entries 加一行 Entry
+     *    · 往 quicks 里加一个 Quick 图标
+     *   界面、折叠、菜单切换全部自动接管，不用改任何渲染代码。
+     *   空着的 Group 就是收纳位，会显示「暂无功能」提示。
+     */
     private fun buildDrawer() {
+        groupBodies.clear(); groupArrows.clear(); groupExpanded.clear(); groupSections.clear()
+        menuList.removeAllViews()
+
         val groups = listOf(
             Group("会话", listOf(
                 Entry("⚡", "一键装好 / 继续", "选源后全自动：proot / 系统 / 桌面 / Viewer") {
@@ -187,12 +238,6 @@ class MainActivity : Activity() {
                     StorageManager.openPermissionSettings(this)
                 },
             )),
-            Group("视图", listOf(
-                Entry("▤", "终端", "xterm.js · 颜色 / vim 全屏") { showPanel(files = false) },
-                Entry("📁", "文件管理", "/sdcard/PocketVM · 右侧浏览") { showPanel(files = true) },
-                Entry("🅣", "文本模式", "ANSI 过滤，WebView 异常时兜底") { setTextMode(!textMode) },
-                Entry("⌨", "多功能键盘", "ESC / TAB / Ctrl / Alt / 方向键 · 显示或隐藏") { toggleKeyBar() },
-            )),
             Group("桌面 / VNC", listOf(
                 Entry("🖥", "启动 VNC 桌面", "Xfce + TigerVNC :1；放了 Viewer 页面会顺带起 WS 桥") {
                     sendCmd("bash /mnt/host/config/start-desktop.sh")
@@ -204,6 +249,12 @@ class MainActivity : Activity() {
                     sendCmd("vncserver -kill :1; [ -f /tmp/pocketvm-websockify.pid ] && kill $(cat /tmp/pocketvm-websockify.pid) 2>/dev/null; true")
                 },
             )),
+            Group("视图", listOf(
+                Entry("▤", "终端", "xterm.js · 颜色 / vim 全屏") { showPanel(files = false) },
+                Entry("📁", "文件管理", "/sdcard/PocketVM · 右侧浏览") { showPanel(files = true) },
+                Entry("🅣", "文本模式", "ANSI 过滤，WebView 异常时兜底") { setTextMode(!textMode) },
+                Entry("⌨", "多功能键盘", "ESC / TAB / Ctrl / Alt / 方向键 · 显示或隐藏") { toggleKeyBar() },
+            )),
             Group("工具", listOf(
                 Entry("📄", "运行日志", "TXT · logs/ 与 Download/ 都能找到") { showLogs() },
                 Entry("💥", "崩溃日志", "上次闪退的堆栈，发我可定位") { showCrashLog() },
@@ -211,18 +262,482 @@ class MainActivity : Activity() {
                 Entry("🔍", "设备自检", "Android / 内核 / 页大小") { deviceInfo() },
                 Entry("❓", "关于", "版本与目录说明") { about() },
             )),
+            // ↓↓↓ 以下是收纳位：先在界面上占好位置，以后实现好了直接往 entries 里塞
+            Group("创建项目", emptyList()),
+            Group("美化 / UI", emptyList()),
+            Group("插件 / 引擎", listOf(
+                Entry("🧩", "AxManager 插件说明", "后台收敛插件在独立 zip，点开看用法") { axPluginInfo() },
+            )),
+            Group("ROOT / ADB", emptyList()),
+            Group("线上功能", emptyList()),
+            Group("配置终端", emptyList()),
         )
 
-        groups.forEach { g ->
-            menuList.addView(TextView(this).apply {
-                text = g.name
-                textSize = 11f
-                setTextColor(Color.parseColor("#6E8296"))
-                typeface = Typeface.DEFAULT_BOLD
-                setPadding(12, 18, 0, 6)
-            })
-            g.entries.forEach { e -> menuList.addView(menuRow(e)) }
+        val quicks = listOf(
+            Quick("🔀", "切换源", "#2E7D6B") {
+                BootstrapManager.manual(this, ::refreshStatus, chooseMirror = true)
+            },
+            Quick("📦", "容器切换", "#5A4B9C") { profileDialog() },
+            Quick("💾", "备份/恢复", "#2F6DB3") { backupRestoreDialog() },
+            Quick("⚡", "一键装好", "#B0792F") {
+                BootstrapManager.manual(this, ::refreshStatus, chooseMirror = false)
+            },
+            Quick("🐧", "发行版本", "#3E7A4A") { distroDialog() },
+            Quick("🖥", "引擎 / Windows", "#7A3B3B") {
+                reserved("Windows 引擎",
+                    "第一版是 ARM64 同架构 PRoot 容器，不模拟 x86，不需要 QEMU。\n" +
+                    "完整 Windows 系统要等第二版的引擎包：直链下载 + 校验 + 装私有目录。")
+            },
+            Quick("⚙", "PocketVM 设置", "#4A6070") { settingsDialog() },
+        )
+
+        // ---- 常用功能卡（可折叠，3 列宫格）----
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = getDrawable(R.drawable.bg_card)
         }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(13), dp(14), dp(13))
+            setOnClickListener { toggleQuick() }
+        }
+        head.addView(TextView(this).apply {
+            text = "常用功能"
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#E4EDF6"))
+        })
+        head.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        quickArrow = TextView(this).apply {
+            text = if (quickExpanded) "∧" else "∨"
+            textSize = 15f
+            setTextColor(Color.parseColor("#728699"))
+        }
+        head.addView(quickArrow)
+        card.addView(head)
+
+        quickBody = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(6), 0, dp(6), dp(10))
+        }
+        quicks.chunked(3).forEach { rowItems ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            rowItems.forEach { q ->
+                row.addView(quickCell(q),
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            // 最后一行不足 3 个也补占位，保持列宽一致
+            repeat(3 - rowItems.size) {
+                row.addView(View(this),
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            quickBody.addView(row)
+        }
+        card.addView(quickBody)
+        menuList.addView(card, cardLp())
+
+        // ---- 可折叠分组 ----
+        groups.forEach { g ->
+            val section = groupSection(g)
+            groupSections.add(section)
+            menuList.addView(section, cardLp())
+            groupExpanded[g.name] = (g.name == "会话")   // 默认只展开「会话」
+        }
+        applyMenuMode()
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun cardLp() = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+    ).apply { setMargins(dp(10), dp(4), dp(10), dp(4)) }
+
+    private fun quickCell(q: Quick): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
+        setPadding(dp(4), dp(8), dp(4), dp(8))
+        background = getDrawable(R.drawable.bg_item)
+        setOnClickListener { setDrawer(false); handler.postDelayed({ q.run() }, 180) }
+
+        val size = dp(46)
+        val dot = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor(q.color))
+            setSize(size, size)
+        }
+        addView(TextView(this@MainActivity).apply {
+            text = q.icon
+            textSize = 21f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = dot
+            layoutParams = LinearLayout.LayoutParams(size, size)
+        })
+        addView(TextView(this@MainActivity).apply {
+            text = q.title
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#E4EDF6"))
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, dp(7), 0, 0)
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+    }
+
+    private fun groupSection(g: Group): LinearLayout {
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = getDrawable(R.drawable.bg_card)
+        }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(13), dp(14), dp(13))
+            setOnClickListener { toggleGroup(g.name) }
+        }
+        head.addView(TextView(this).apply {
+            text = g.name
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#E4EDF6"))
+        })
+        head.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        val arrow = TextView(this).apply {
+            text = "∨"
+            textSize = 15f
+            setTextColor(Color.parseColor("#728699"))
+        }
+        groupArrows[g.name] = arrow
+        head.addView(arrow)
+        wrap.addView(head)
+
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), 0, dp(8), dp(8))
+        }
+        if (g.entries.isEmpty()) {
+            body.addView(TextView(this).apply {
+                text = "暂无功能 · 这是收纳位，以后往 groups 里加一行 Entry 就出现"
+                textSize = 10f
+                setTextColor(Color.parseColor("#6E8296"))
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+            })
+        } else {
+            g.entries.forEach { body.addView(menuRow(it)) }
+        }
+        groupBodies[g.name] = body
+        wrap.addView(body)
+        return wrap
+    }
+
+    private fun toggleQuick() {
+        setQuickExpanded(!quickExpanded)
+    }
+
+    private fun setQuickExpanded(v: Boolean) {
+        quickExpanded = v
+        quickBody.visibility = if (v) View.VISIBLE else View.GONE
+        quickArrow.text = if (v) "∧" else "∨"
+    }
+
+    private fun toggleGroup(name: String) {
+        setGroupExpanded(name, !(groupExpanded[name] ?: false))
+        // 手动折叠后回到「程序菜单」，尊重用户当前状态
+        if (menuMode != MenuMode.PROGRAM) {
+            menuMode = MenuMode.PROGRAM
+            saveMenuMode()
+            drawerMenuLabel.text = "当前菜单: ${menuMode.label}"
+        }
+    }
+
+    private fun setGroupExpanded(name: String, v: Boolean) {
+        groupExpanded[name] = v
+        groupBodies[name]?.visibility = if (v) View.VISIBLE else View.GONE
+        groupArrows[name]?.text = if (v) "∧" else "∨"
+    }
+
+    private fun applyMenuMode() {
+        drawerMenuLabel.text = "当前菜单: ${menuMode.label}"
+        drawerMenuArrow.text = "∨"
+        val showGroups = menuMode != MenuMode.QUICK_ONLY
+        groupSections.forEach { it.visibility = if (showGroups) View.VISIBLE else View.GONE }
+        when (menuMode) {
+            MenuMode.EXPAND_ALL -> {
+                setQuickExpanded(true)
+                groupBodies.keys.forEach { setGroupExpanded(it, true) }
+            }
+            MenuMode.COLLAPSE_ALL -> {
+                setQuickExpanded(false)
+                groupBodies.keys.forEach { setGroupExpanded(it, false) }
+            }
+            MenuMode.QUICK_ONLY -> setQuickExpanded(true)
+            MenuMode.PROGRAM -> {
+                setQuickExpanded(true)
+                groupBodies.keys.forEach { setGroupExpanded(it, groupExpanded[it] ?: false) }
+            }
+        }
+    }
+
+    private fun saveMenuMode() {
+        try {
+            getSharedPreferences("pocketvm_ui", MODE_PRIVATE)
+                .edit().putString("menu_mode", menuMode.name).apply()
+        } catch (_: Throwable) { }
+    }
+
+    private fun showMenuModeDialog() {
+        val modes = MenuMode.values()
+        AlertDialog.Builder(this)
+            .setTitle("当前菜单")
+            .setItems(modes.map { it.label }.toTypedArray()) { _, i ->
+                menuMode = modes[i]
+                saveMenuMode()
+                applyMenuMode()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    /** 读本机 IPv4，放子线程，避免主线程做网卡枚举 */
+    private fun refreshDrawerIp() {
+        Thread {
+            val ips = try {
+                val out = mutableListOf<String>()
+                val nis = java.net.NetworkInterface.getNetworkInterfaces()
+                while (nis.hasMoreElements()) {
+                    val ni = nis.nextElement()
+                    val addrs = ni.inetAddresses
+                    while (addrs.hasMoreElements()) {
+                        val a = addrs.nextElement()
+                        if (!a.isLoopbackAddress && a is java.net.Inet4Address) {
+                            val s = a.hostAddress ?: continue
+                            if (s.isNotBlank() && !out.contains(s)) out.add(s)
+                        }
+                    }
+                }
+                out.take(2)
+            } catch (_: Throwable) { emptyList<String>() }
+            handler.post {
+                if (isFinishing) return@post
+                drawerIp.text = if (ips.isEmpty()) "无网络地址" else ips.joinToString("\n")
+            }
+        }.apply { name = "pocketvm-ip"; isDaemon = true; start() }
+    }
+
+    // ---- 宫格里的几个小弹窗 ----
+
+    private fun reserved(title: String, body: String) {
+        AlertDialog.Builder(this)
+            .setTitle("$title · 收纳位")
+            .setMessage(
+                "$body\n\n" +
+                "这个位置先占着：以后实现好了，只要在 buildDrawer() 的 groups / quicks 里" +
+                "把这一行换成真动作就行，界面和折叠逻辑都不用改。")
+            .setPositiveButton("知道了", null)
+            .show()
+    }
+
+    private fun profileDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("容器切换")
+            .setItems(arrayOf(
+                "Linux 开发 · Ubuntu 22.04 base arm64（当前）",
+                "Windows 程序 · Wine / Box64（第二版预留）",
+                "只打开右侧文件管理",
+            )) { _, i ->
+                when (i) {
+                    0 -> AlertDialog.Builder(this)
+                        .setTitle("当前容器")
+                        .setMessage(
+                            "Ubuntu 22.04 base · arm64\n" +
+                            "引擎：PRoot 用户态隔离，同架构零指令翻译\n" +
+                            "用户目录：/sdcard/PocketVM/home\n" +
+                            "桌面：Xfce + TigerVNC :1 + WebSocket 6080")
+                        .setPositiveButton("好", null).show()
+                    1 -> reserved("Windows 程序",
+                        "共用同一份 rootfs，只换 WINEPREFIX / BOX64_* / Vulkan ICD 注入，\n" +
+                        "不模拟整机、也不需要第二个系统。")
+                    2 -> showPanel(files = true)
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun distroDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("发行版本")
+            .setItems(arrayOf(
+                "Ubuntu 22.04 base · arm64（已装）",
+                "Debian / Kali / Arch（以后加）",
+                "查看当前系统信息",
+            )) { _, i ->
+                when (i) {
+                    0 -> AlertDialog.Builder(this)
+                        .setTitle("Ubuntu 22.04 base")
+                        .setMessage(
+                            "官方 ubuntu-base 最小 rootfs，26 MiB 直链下载 + SHA-256 校验。\n" +
+                            "解包时自动写 apt 国内源 / DNS / CA，装好即能 apt install。")
+                        .setPositiveButton("好", null).show()
+                    1 -> reserved("其他发行版",
+                        "切发行版只要换一个 rootfs 直链和校验值，home 目录可以整份挂过去。")
+                    2 -> sendCmd("cat /etc/os-release; uname -m; echo ---; df -h / ")
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun settingsDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("PocketVM 设置")
+            .setItems(arrayOf(
+                "文本模式 开 / 关",
+                "多功能键盘 显示 / 隐藏",
+                "存储权限",
+                "保活设置",
+                "设备自检",
+                "关于",
+            )) { _, i ->
+                when (i) {
+                    0 -> setTextMode(!textMode)
+                    1 -> toggleKeyBar()
+                    2 -> StorageManager.openPermissionSettings(this)
+                    3 -> openBatterySettings()
+                    4 -> deviceInfo()
+                    5 -> about()
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun axPluginInfo() {
+        AlertDialog.Builder(this)
+            .setTitle("AxManager 插件")
+            .setMessage(
+                "独立包 PocketVM-AxManager插件.zip，刷进 AxManager 即可，不需要 root。\n\n" +
+                "作用：PocketVM 活跃时 am kill-all 收后台 + 收紧缓存进程上限；" +
+                "退出自动还原系统设置。\n\n" +
+                "QuickShell：pocketvm-boost status / boost / restore / log / config\n" +
+                "配置：/sdcard/PocketVM/config/axboost.conf\n" +
+                "日志：/sdcard/Download/PocketVM-AxBoost.log")
+            .setPositiveButton("知道了", null)
+            .show()
+    }
+
+    // ---- 备份 / 恢复（标准 ZIP，纯 Java 实现，不依赖 toybox tar）----
+
+    private fun backupRestoreDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("备份 / 恢复")
+            .setMessage(
+                "备份：把 /sdcard/PocketVM/home 打成标准 ZIP，存到 downloads/\n" +
+                "恢复：选一个备份解压回 home，同名文件覆盖\n\n" +
+                "ZIP 在电脑上也能直接打开；系统 rootfs 不备份，重装时复用即可。")
+            .setPositiveButton("备份 home") { _, _ -> backupHome() }
+            .setNeutralButton("恢复") { _, _ -> restoreBackup() }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun backupHome() {
+        val root = StorageManager.resolve(this)
+        val home = File(root, "home")
+        val dir = File(root, "downloads").apply { mkdirs() }
+        val out = File(dir, "backup-${System.currentTimeMillis()}.zip")
+        Thread {
+            val ok = try {
+                java.util.zip.ZipOutputStream(java.io.FileOutputStream(out)).use { z ->
+                    if (home.exists()) {
+                        home.walkTopDown().filter { it.isFile }.forEach { f ->
+                            val rel = f.relativeTo(home).path.replace('\\', '/')
+                            z.putNextEntry(java.util.zip.ZipEntry("home/$rel"))
+                            java.io.FileInputStream(f).use { it.copyTo(z) }
+                            z.closeEntry()
+                        }
+                    }
+                }
+                true
+            } catch (e: Throwable) {
+                AppLog.e("UI", "备份失败：${e.message}")
+                false
+            }
+            handler.post {
+                if (isFinishing) return@post
+                val kb = if (out.exists()) out.length() / 1024 else 0
+                android.widget.Toast.makeText(
+                    this@MainActivity,
+                    if (ok) "备份完成：${out.name}（${kb} KB）" else "备份失败，看运行日志",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+                status.text = if (ok) "备份完成：${out.absolutePath}" else "备份失败"
+            }
+        }.apply { name = "pocketvm-backup"; isDaemon = true; start() }
+    }
+
+    private fun restoreBackup() {
+        val dir = File(StorageManager.resolve(this), "downloads")
+        val zips = try {
+            dir.listFiles { _, n -> n.endsWith(".zip", true) }
+                ?.sortedByDescending { it.lastModified() } ?: emptyList()
+        } catch (_: Throwable) { emptyList<File>() }
+        if (zips.isEmpty()) {
+            android.widget.Toast.makeText(this, "还没有备份，先点「备份 home」",
+                android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("选一个备份恢复")
+            .setItems(zips.map { "${it.name}  ·  ${it.length() / 1024} KB" }.toTypedArray()) { _, i ->
+                doRestore(zips[i])
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun doRestore(zip: File) {
+        val root = StorageManager.resolve(this)
+        Thread {
+            var count = 0
+            val ok = try {
+                java.util.zip.ZipInputStream(java.io.FileInputStream(zip)).use { z ->
+                    var e = z.nextEntry
+                    while (e != null) {
+                        val name = e.name.replace('\\', '/')
+                        val target = File(root, name)
+                        // zip slip 防护：绝不允许写到根目录之外
+                        val safe = target.canonicalPath.startsWith(root.canonicalPath + File.separator)
+                        if (safe && !e.isDirectory) {
+                            target.parentFile?.mkdirs()
+                            java.io.FileOutputStream(target).use { o -> z.copyTo(o) }
+                            count++
+                        } else if (safe) {
+                            target.mkdirs()
+                        }
+                        e = z.nextEntry
+                    }
+                }
+                true
+            } catch (e: Throwable) {
+                AppLog.e("UI", "恢复失败：${e.message}")
+                false
+            }
+            handler.post {
+                if (isFinishing) return@post
+                android.widget.Toast.makeText(
+                    this@MainActivity,
+                    if (ok) "恢复完成：$count 个文件" else "恢复失败，看运行日志",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+                status.text = if (ok) "已从 ${zip.name} 恢复 $count 个文件" else "恢复失败"
+            }
+        }.apply { name = "pocketvm-restore"; isDaemon = true; start() }
     }
 
     private fun menuRow(e: Entry): View = LinearLayout(this).apply {
@@ -338,7 +853,7 @@ class MainActivity : Activity() {
     private fun appendSystemInfo() {
         if (infoShown) return
         infoShown = true
-        val info = "PocketVM 0.1.7 · xterm.js 终端\r\n" +
+        val info = "PocketVM 0.1.8 · xterm.js 终端\r\n" +
             "rootfs: ${RootfsSource.DISTRO_LABEL}\r\n" +
             "系统源: ${DownloadPrefs.currentLabel(this, MirrorKind.ROOTFS)}\r\n" +
             "proot : 内置整包优先 / 备用源 ${DownloadPrefs.currentLabel(this, MirrorKind.PROOT)}\r\n" +

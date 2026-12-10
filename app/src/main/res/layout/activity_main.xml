@@ -198,31 +198,95 @@
         android:translationX="-300dp"
         android:elevation="12dp">
 
-        <!-- 头部卡片 -->
+        <!-- ① 版本卡（点一下看关于） -->
+        <LinearLayout android:id="@+id/drawerVersion"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:background="@color/bg_card"
+            android:layout_marginLeft="12dp"
+            android:layout_marginRight="12dp"
+            android:layout_marginTop="12dp"
+            android:layout_marginBottom="4dp"
+            android:padding="14dp">
+            <TextView
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="PV" android:textSize="20sp"
+                android:textStyle="bold" android:textColor="@color/accent" />
+            <TextView android:id="@+id/drawerVersionText"
+                android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginLeft="10dp"
+                android:text="0.1.8 · 0.1.8" android:textSize="13sp"
+                android:textColor="@color/text_main"
+                android:singleLine="true" android:ellipsize="end" />
+            <TextView
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="›" android:textSize="22sp"
+                android:textColor="@color/text_dim" />
+        </LinearLayout>
+
+        <!-- ② IP 卡 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
             android:background="@color/bg_card"
-            android:layout_margin="12dp"
-            android:padding="16dp">
+            android:layout_marginLeft="12dp"
+            android:layout_marginRight="12dp"
+            android:layout_marginBottom="4dp"
+            android:paddingLeft="14dp"
+            android:paddingRight="14dp"
+            android:paddingTop="10dp"
+            android:paddingBottom="10dp">
             <TextView
                 android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:text="▣ PocketVM" android:textSize="19sp"
+                android:text="IP" android:textSize="14sp"
                 android:textStyle="bold" android:textColor="@color/text_main" />
-            <TextView
-                android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:text="自研 PTY · PRoot · Ubuntu ARM64"
-                android:textSize="11sp" android:textColor="@color/text_dim"
-                android:layout_marginTop="4dp" />
-            <TextView android:id="@+id/drawerState"
+            <TextView android:id="@+id/drawerIp"
                 android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:text="● 环境检查中" android:textSize="11sp"
-                android:textColor="@color/accent"
-                android:background="@drawable/bg_chip"
-                android:maxLines="2" android:ellipsize="end"
-                android:layout_marginTop="10dp" />
+                android:text="读取中…" android:textSize="14sp"
+                android:textColor="#5AB0FF"
+                android:layout_marginTop="4dp" />
         </LinearLayout>
+
+        <!-- ③ 当前菜单（点一下切换菜单模式） -->
+        <LinearLayout android:id="@+id/drawerMenuRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:background="@color/bg_card"
+            android:layout_marginLeft="12dp"
+            android:layout_marginRight="12dp"
+            android:layout_marginBottom="4dp"
+            android:padding="14dp">
+            <TextView android:id="@+id/drawerMenuLabel"
+                android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="当前菜单: 程序菜单" android:textSize="13sp"
+                android:textColor="@color/text_sub"
+                android:singleLine="true" android:ellipsize="end" />
+            <TextView android:id="@+id/drawerMenuArrow"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="∨" android:textSize="15sp"
+                android:textColor="@color/text_dim" />
+        </LinearLayout>
+
+        <TextView android:id="@+id/drawerState"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="● 环境检查中" android:textSize="11sp"
+            android:textColor="@color/accent"
+            android:background="@drawable/bg_chip"
+            android:maxLines="2" android:ellipsize="end"
+            android:layout_marginLeft="12dp"
+            android:layout_marginRight="12dp"
+            android:layout_marginBottom="6dp"
+            android:paddingLeft="10dp"
+            android:paddingRight="10dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp" />
 
         <ScrollView
             android:layout_width="match_parent"
@@ -239,7 +303,7 @@
 
         <TextView
             android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:text="v0.1.7 · 侧栏功能 / 右侧文件 · 日志在 Download/"
+            android:text="v0.1.8 · 侧栏收纳 / 右侧终端 · 日志在 Download/"
             android:textSize="10sp" android:textColor="@color/text_dim"
             android:gravity="center"
             android:padding="10dp" />
