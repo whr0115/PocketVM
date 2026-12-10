@@ -37,9 +37,12 @@ object InstallState {
     @Volatile var resumeFrom = 0L         // >0 表示这次是从断点续传
     @Volatile var lastUpdate = 0L
 
+    /** 非下载阶段（解包 / 解引擎包）的实时明细，避免弹窗看起来「死住」 */
+    @Volatile var detail = ""
+
     fun reset() {
         running = true; finished = false; failed = false; errorMsg = ""
-        step = 0; stepText = "准备中…"; phase = "准备中"
+        step = 0; stepText = "准备中…"; phase = "准备中"; detail = ""
         clearFile()
         lastUpdate = System.currentTimeMillis()
     }
@@ -53,6 +56,7 @@ object InstallState {
         step = n
         stepText = text
         phase = text
+        detail = ""
         lastUpdate = System.currentTimeMillis()
     }
 
@@ -84,13 +88,13 @@ object InstallState {
 
     fun done() {
         running = false; finished = true; failed = false
-        step = TOTAL_STEPS; stepText = "全部完成"
+        step = TOTAL_STEPS; stepText = "全部完成"; detail = ""
         clearFile(); lastUpdate = System.currentTimeMillis()
     }
 
     fun fail(msg: String) {
         running = false; finished = true; failed = true
-        errorMsg = msg; lastUpdate = System.currentTimeMillis()
+        errorMsg = msg; detail = ""; lastUpdate = System.currentTimeMillis()
     }
 
     fun percent(): Int = when {

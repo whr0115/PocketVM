@@ -33,6 +33,48 @@
 
 > 🔴 **第一次装这版必须卸载旧版再装**：因为旧版是 debug.keystore 签的，新版换了固定签名，Android 不允许不同签名覆盖。装之前先把 `/sdcard/PocketVM/` 备份一下（如果之前已经生成过）；**从这版往后就再也不用卸载了**。
 
+## 🐛 v0.2.2：修掉「第 4 步解包卡半小时、不报错也不动」
+
+### 现象
+
+一键安装停在 `4 / 7 · 解包 Ubuntu 迷你版`，前台服务一直挂着，进度条不动、日志不滚、也不报错。26 MiB 的包不可能要半小时。
+
+### 根因（是 v0.1.9 我自己改漏了一行）
+
+v0.1.9 修 `bin/awk: The source file doesn't exist.` 时，把 `RootfsManager.rootfsDir` 和 staging 都改到了 **App 私有 `files/`**，并在注释里写「同分区 renameTo 必定成功」。但 `unpack()` 里的局部变量：
+
+```kotlin
+val target = File(storage, "rootfs/ubuntu")   // ❌ 仍是 /sdcard/PocketVM/rootfs/ubuntu
+```
+
+**没跟着改**。于是：
+
+1. staging 在 `files/`（ext4/f2fs），target 在 `/sdcard`（FUSE）→ **跨分区 `renameTo` 必失败**
+2. 退化到 `moveTreeNoFollow()`：把 **6994 个 tar 条目**（3497 pax 头 + 2615 文件 + 673 目录 + 207 软链接 + 2 硬链接）逐个 NIO 搬过去，每个都要 `createDirectories` + `copy(COPY_ATTRIBUTES)` + `createSymbolicLink`
+3. 之前失败留下的旧树还要先 `deleteRecursively()`，同样是 FUSE 上几千次 syscall
+4. `createSymbolicLink` 失败被 `runCatching` 吞掉 → **不报错**；全程没有进度回调、没有日志、没有超时 → 看起来就是死住
+
+更糟的是：就算搬完，系统落在 `/sdcard`，而 `ProotLinuxBackend` 去私有目录找 → `isInstalled()` 永远 false → 下次又重解一遍，**死循环**。
+
+### 实测佐证
+
+把真实 `ubuntu-base-22.04-base-arm64.tar.gz`（27,660,560 B）拉下来，用复刻的 ustar 算法**只解析不落盘**：**6994 个条目、0.49 秒**跑完，最大单文件 4.04 MB。说明解析算法没问题，瓶颈 100% 在落盘位置。沙盒自身 IO 也慢到连 `tarfile.extractall` 都超时，所以这里不给真机秒数——但修复后是**同分区一次原子 rename**，不再逐文件搬。
+
+### 改了什么
+
+| 改动 | 作用 |
+|---|---|
+| `unpack()` 的 `target` 改成 `rootfsDir`（私有目录） | 与 staging 同分区，`renameTo` 毫秒级完成，usrmerge 软链接和权限位完整保留 |
+| 不再删 FUSE 上的旧 `/sdcard/.../rootfs` | 只写一行日志；侧栏「高级 / 下载工具 → 清理旧版残留」后台慢慢删，绝不占安装流水线 |
+| `untar` 加进度回调 + **3 分钟看门狗** | 每 256 个成员上报「已处理 N 个成员 · 文件名」，超时直接抛错，不再无限等 |
+| `readFully / copyExactly / skipFully` 防 `read()==0` 忙循环 | 某些 ROM 的 `InflaterInputStream` 会返回 0，旧实现 off 不变 → CPU 空转无报错；连续 1000 次直接报清楚 |
+| 流加 `BufferedInputStream(128 KiB)`、条目 size 上限 512 MiB | 防止 header 读歪后申请巨大 `ByteArray` |
+| `InstallState.detail` + 进度弹窗 | 解包阶段转圈 + 显示实时明细；顺手修掉把步数写死成 `6` 的两处（第 7 步 QEMU 引擎原本永远显示 6/7） |
+
+超时异常会冒泡到一键安装的 `catch` → 弹窗明确显示失败原因并干净退出前台态，**不会再挂 45 分钟**。
+
+**升级后**：签名不变，直接覆盖安装，旧进程会被系统杀掉；`home/` 里写的代码、`downloads/` 缓存都不丢。装完建议点一次「清理旧版残留」把 `/sdcard/PocketVM/rootfs` 删掉（可能几分钟，后台执行）。
+
 ## 🖥 v0.2.0：接入 QEMU 整机引擎，PRoot + QEMU 双引擎
 
 之前「选择系统」页里的完整 Ubuntu ISO 与 Windows 教学镜像只能归档、标着「等待对应引擎」，现在**引擎真的接上了**。

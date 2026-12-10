@@ -14,10 +14,10 @@ import android.widget.Toast
 
 /**
  * 选完下载源、通知栏开始走进度之后，应用内同步弹一个窗口：
- *   · 安装 几/六、当前到哪一步
+ *   · 安装 几/TOTAL_STEPS、当前到哪一步
  *   · 正在下的文件名、总大小、已下多少、百分比、速度
- *   · 断点续传提示
- *   · 6 步清单 + 最近日志
+ *   · 断点续传提示；非下载阶段（解包）显示实时明细并转圈，不再像死住
+ *   · 全步骤清单 + 最近日志
  *
  * Activity 重建 / 退后台再回来也能重新打开，因为数据都在 InstallState 里。
  */
@@ -139,11 +139,17 @@ object InstallProgressDialog {
                 s.running -> "正在安装…"
                 else -> "准备中…"
             }
-            stepLine.text = if (s.finished && !s.failed) "6 / 6 · 完成"
-                else "%d / %d · %s".format(s.step.coerceIn(0, 6), InstallState.TOTAL_STEPS, s.stepText)
+            // ★ v0.2.2：之前把上限写死成 6，第 7 步（QEMU 引擎）永远显示 6/7
+            stepLine.text = if (s.finished && !s.failed)
+                "%d / %d · 完成".format(InstallState.TOTAL_STEPS, InstallState.TOTAL_STEPS)
+                else "%d / %d · %s".format(
+                    s.step.coerceIn(0, InstallState.TOTAL_STEPS),
+                    InstallState.TOTAL_STEPS, s.stepText)
 
             val p = s.percent()
-            bar.isIndeterminate = p < 0 && s.running && s.fileName.isNotEmpty()
+            // 解包 / 解引擎包没有字节进度，但也要转圈 + 显示明细，不能像死住一样
+            val busy = s.running && (s.fileName.isNotEmpty() || s.detail.isNotEmpty())
+            bar.isIndeterminate = p < 0 && busy
             if (p >= 0) { bar.isIndeterminate = false; bar.progress = p }
 
             if (s.fileName.isNotEmpty()) {
@@ -155,7 +161,11 @@ object InstallProgressDialog {
                     "↺ 断点续传：从 ${humanBytes(s.resumeFrom)} 继续（上次没下完）" else ""
             } else {
                 fileLine.text = s.phase
-                sizeLine.text = if (s.failed) s.errorMsg else "非下载阶段，稍候…"
+                sizeLine.text = when {
+                    s.failed -> s.errorMsg
+                    s.detail.isNotEmpty() -> s.detail
+                    else -> "非下载阶段，稍候…"
+                }
                 resumeLine.text = ""
             }
 

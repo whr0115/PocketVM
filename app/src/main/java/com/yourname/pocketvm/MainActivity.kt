@@ -149,7 +149,7 @@ class MainActivity : Activity() {
         findViewById<TextView>(R.id.btnSend).setOnClickListener { send() }
         input.setOnEditorActionListener { _, _, _ -> send(); true }
 
-        drawerVersionText.text = "0.2.0 · 0.2.0"
+        drawerVersionText.text = "0.2.2 · 0.2.2"
         drawerVersion.setOnClickListener { setDrawer(false); handler.postDelayed({ about() }, 180) }
         drawerMenuRow.setOnClickListener { showMenuModeDialog() }
         menuMode = try {
@@ -239,6 +239,9 @@ class MainActivity : Activity() {
                 },
                 Entry("🗂", "查看已下载镜像", "downloads/ 里的 ISO / Windows 包") {
                     showPanel(files = true); browser.jump("downloads")
+                },
+                Entry("🧹", "清理旧版残留", "删 /sdcard/PocketVM/rootfs 旧系统（后台执行）") {
+                    cleanupLegacyRootfs()
                 },
             )),
             Group("桌面 / VNC", listOf(
@@ -569,6 +572,41 @@ class MainActivity : Activity() {
     }
 
     // ---- 宫格里的几个小弹窗 ----
+
+    private fun toast(msg: String) {
+        android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    /**
+     * v0.2.2：系统本体改存 App 私有目录，/sdcard/PocketVM/rootfs 是旧版残留。
+     * 那是一棵几千文件的 FUSE 树，删除可能要几分钟，放后台线程并明确告知，
+     * 绝不在主线程/安装流水线里做——这正是上次「卡半小时」的同一个坑。
+     */
+    private fun cleanupLegacyRootfs() {
+        val legacy = File(StorageManager.resolve(this), "rootfs")
+        val current = RootfsManager(this).rootfsDir
+        if (!legacy.exists() || legacy.absolutePath == current.absolutePath) {
+            toast("没有旧版残留，系统已在私有目录")
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("清理旧版残留")
+            .setMessage("将删除：${legacy.absolutePath}\n\n" +
+                "这是 v0.2.1 及更早版本放在公共目录的旧系统，v0.2.2 起不再使用。\n" +
+                "你的代码在 home/、下载包在 downloads/，都不会动。\n\n" +
+                "⚠ 文件较多，后台删除可能要几分钟，期间界面仍可正常使用。")
+            .setPositiveButton("后台删除") { _, _ ->
+                toast("已在后台清理，可继续用别的")
+                Thread {
+                    val ok = runCatching { legacy.deleteRecursively() }.getOrDefault(false)
+                    AppLog.i("CLEAN", "旧版 rootfs 清理 ${if (ok) "完成" else "部分失败"}：${legacy.absolutePath}")
+                    runOnUiThread {
+                        toast(if (ok) "旧残留已清理" else "部分文件没删掉，可在文件管理里手动删")
+                    }
+                }.apply { name = "pocketvm-cleanup"; isDaemon = true; start() }
+            }
+            .setNegativeButton("取消", null).show()
+    }
 
     /** 宫格「选择系统」：先挑装哪些系统，确认后才开始下载 */
     private fun chooseSystems() {
@@ -914,7 +952,7 @@ class MainActivity : Activity() {
     private fun appendSystemInfo() {
         if (infoShown) return
         infoShown = true
-        val info = "PocketVM 0.2.0 · xterm.js 终端\r\n" +
+        val info = "PocketVM 0.2.2 · xterm.js 终端\r\n" +
             "rootfs: ${RootfsSource.DISTRO_LABEL}\r\n" +
             "系统源: ${DownloadPrefs.currentLabel(this, MirrorKind.ROOTFS)}\r\n" +
             "proot : 内置整包优先 / 备用源 ${DownloadPrefs.currentLabel(this, MirrorKind.PROOT)}\r\n" +

@@ -2,8 +2,10 @@ package com.yourname.pocketvm
 
 import android.content.Context
 import android.system.Os
+import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
@@ -18,8 +20,12 @@ import java.util.zip.GZIPInputStream
  * rootfs 生命周期：校验 SHA-256 → 解 tar.gz → 落到 /sdcard/PocketVM/rootfs/ubuntu。
  * 不引第三方库，自带一个够用的 ustar 解包器（普通文件 / 目录 / 软链接 / 硬链接 / GNU 长名 / 权限位）。
  *
- * ★ 持久化：rootfs 与用户 home 都在公共目录，卸载 / 换签名重装直接复用，不重下、不丢代码。
- *   例外是 proot/loader（/sdcard 通常 noexec），仍放 App 私有 files/bin，重装后重下一次即可。
+ * ★ v0.2.2 落盘约定：
+ *   - 系统本体 rootfs/ → App 私有 files/rootfs/ubuntu（真 ext4/f2fs，符号链接 / chmod / exec 才完整）
+ *   - 用户代码 home/、共享 shared/、配置 config/、安装包缓存 downloads/ → 公共 /sdcard/PocketVM/
+ *     卸载 / 换签名重装都不丢；重装 APK 只重新解包，不重下 26 MiB
+ *   - proot / loader、QEMU ELF → App 私有 files/（/sdcard 通常 noexec）
+ *   曾经把 rootfs 放 /sdcard，跨分区 renameTo 失败退化成逐文件复制 FUSE，解包会卡几十分钟。
  *
  * 两种来源：
  *  - 默认：RootfsDownloader 从镜像站直链下载（推荐，APK 小、可升级、支持断点续传）
@@ -88,7 +94,8 @@ class RootfsManager(private val ctx: Context) {
     fun extractTarGz(tarGz: File, dest: File) {
         require(tarGz.exists()) { "找不到压缩包：${tarGz.absolutePath}" }
         dest.mkdirs()
-        GZIPInputStream(tarGz.inputStream()).use { gz -> untar(gz, dest) }
+        GZIPInputStream(BufferedInputStream(tarGz.inputStream(), 128 * 1024))
+            .use { gz -> untar(gz, dest) }
     }
 
     /** 从任意 tar.gz 安装（下载器 / adb push 都走这里） */
@@ -124,16 +131,36 @@ class RootfsManager(private val ctx: Context) {
 
     private fun unpack(tarGz: File, digest: String, origin: String) {
         val storage = StorageManager.ensureLayout(ctx)
-        val target = File(storage, "rootfs/ubuntu")
 
-        // staging 和 target 同在 files/ 下 → renameTo 必定成功，不走 copyRecursively。
-        // 同分区改名能完整保留 usrmerge 软链接与权限位，这是修掉 awk 报错的关键。
+        // ★★ v0.2.2 真正卡住半小时的根因 ★★
+        // v0.1.9 把 rootfsDir 改成了私有目录，但这里的 target 漏改，仍是
+        // /sdcard/PocketVM/rootfs/ubuntu。staging 在 files/（ext4/f2fs），target 在
+        // /sdcard（FUSE）→ 跨分区 renameTo 必失败 → 退化成 moveTreeNoFollow，
+        // 把 3497 个成员逐个 NIO 复制到 FUSE，每个都 createDirectories + copy +
+        // COPY_ATTRIBUTES + createSymbolicLink；再加上旧残留的 deleteRecursively
+        // 也在 FUSE 上删几千文件 —— 半小时都未必完，且全程零进度、零日志、零超时。
+        // 更糟的是：解完落在 /sdcard，而 ProotLinuxBackend 去私有目录找 →
+        // isInstalled() 永远 false，下次又重解一遍，等于死循环。
+        // 现在 target 与 staging 同在 files/ 下，renameTo 一次原子完成（毫秒级）。
+        val target = rootfsDir
+
         val staging = File(ctx.filesDir, "rootfs/.staging")
         if (staging.exists()) staging.deleteRecursively()
         staging.mkdirs()
         binDir.mkdirs()
 
-        GZIPInputStream(tarGz.inputStream()).use { gz -> untar(gz, staging) }
+        val started = System.currentTimeMillis()
+        val deadline = started + 3 * 60 * 1000L   // 看门狗：26 MiB 正常 < 30 秒
+        var members = 0
+        GZIPInputStream(BufferedInputStream(tarGz.inputStream(), 128 * 1024)).use { gz ->
+            untar(gz, staging, deadline) { n, lastName ->
+                members = n
+                InstallState.detail = "解包中 · 已处理 $n 个成员 · $lastName"
+                if (n % 512 == 0) AppLog.i("ROOTFS", "解包进度 $n · $lastName")
+            }
+        }
+        AppLog.i("ROOTFS", "解包完成：$members 个成员，用时 ${System.currentTimeMillis() - started} ms")
+        InstallState.detail = "解包完成（$members 个成员），正在写入配置…"
 
         // proot 的挂载点；ubuntu-base 的 /dev 为空目录，必须补齐
         listOf("dev", "proc", "sys", "tmp", "mnt/shared", "mnt/host", "root").forEach {
@@ -146,11 +173,20 @@ class RootfsManager(private val ctx: Context) {
         //   装完就补齐，并且放到公共 config/ 让用户能直接在手机上改。
         prepareRuntimeConfig(staging, storage)
 
-        if (target.exists()) target.deleteRecursively()
+        // 旧版把系统落在 /sdcard 了：那是一棵几千文件的 FUSE 树，在主流程里
+        // deleteRecursively 会再卡几十分钟。不再动它，只记日志让用户自己清。
+        val legacy = File(storage, "rootfs/ubuntu")
+        if (legacy.absolutePath != target.absolutePath && legacy.exists()) {
+            AppLog.i("ROOTFS",
+                "检测到旧版 /sdcard rootfs 残留（已不再使用，可手动删除）：${legacy.absolutePath}")
+        }
+
+        if (target.exists()) target.deleteRecursively()   // 现在是私有目录，几千文件秒删
         target.parentFile?.mkdirs()
         if (!staging.renameTo(target)) {
             // 极少数 ROM 会拒绝改名：用 nio 不跟随链接逐项复制，绝不碰 copyRecursively
-            moveTreeNoFollow(staging.toPath(), target.toPath())
+            AppLog.w("ROOTFS", "renameTo 失败，走不跟随链接的兜底搬移")
+            moveTreeNoFollow(staging.toPath(), target.toPath(), deadline)
             staging.deleteRecursively()
         }
 
@@ -254,16 +290,24 @@ class RootfsManager(private val ctx: Context) {
      * Kotlin 的 copyRecursively 会跟随链接，遇到暂时悬空的 usrmerge 链接就抛
      * NoSuchFileException("…/bin/awk: The source file doesn't exist.")。
      */
-    private fun moveTreeNoFollow(src: Path, dst: Path) {
+    private fun moveTreeNoFollow(src: Path, dst: Path, deadline: Long = Long.MAX_VALUE) {
         Files.walkFileTree(src, object : SimpleFileVisitor<Path>() {
             private fun mapped(p: Path): Path = dst.resolve(src.relativize(p).toString())
+            private var touched = 0
+
+            private fun guard() {
+                if (++touched % 256 == 0 && System.currentTimeMillis() > deadline)
+                    throw IOException("兜底搬移超时（>3 分钟），已中止，避免前台无限等待")
+            }
 
             override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                guard()
                 Files.createDirectories(mapped(dir))
                 return FileVisitResult.CONTINUE
             }
 
             override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                guard()
                 val out = mapped(file)
                 out.parent?.let { Files.createDirectories(it) }
                 if (attrs.isSymbolicLink) {
@@ -288,11 +332,27 @@ class RootfsManager(private val ctx: Context) {
      * 当场解会找不到源 → 退化成软链接 → 如果源文件又是 usrmerge 链接就悬空，
      * 后续改名/复制直接炸。两遍处理后源文件必然存在，直接复制成实体文件。
      */
-    private fun untar(input: InputStream, dest: File) {
+    private fun untar(
+        input: InputStream,
+        dest: File,
+        deadline: Long = Long.MAX_VALUE,
+        onProgress: ((Int, String) -> Unit)? = null,
+    ) {
         val header = ByteArray(512)
         var longName: String? = null
         // (目标, 源相对路径, 条目名) —— 全部条目解完再补
         val pendingHardLinks = mutableListOf<Triple<File, String, String>>()
+        var processed = 0
+
+        // ★ 看门狗：每 256 个成员检查一次，绝不允许前台无限等待
+        fun tick(label: String) {
+            processed++
+            if (processed % 256 == 0) {
+                if (System.currentTimeMillis() > deadline)
+                    throw IOException("解包超时（>3 分钟）：已处理 $processed 个成员，最后 $label")
+                onProgress?.invoke(processed, label)
+            }
+        }
 
         while (true) {
             if (readFully(input, header) < 512) break
@@ -304,11 +364,15 @@ class RootfsManager(private val ctx: Context) {
             longName = null
 
             val size = readOctal(header, 124, 12)
+            // header 万一被读歪，别让 ByteArray(size.toInt()) 去申请几个 GB
+            if (size < 0 || size > 512L * 1024 * 1024)
+                throw IOException("tar 条目大小异常（$size）：$name")
             val mode = readOctal(header, 100, 8).toInt() and 0x0FFF
             val type = header[156].toChar()
             val link = cstr(header, 157, 100)
             val blocks = ((size + 511) / 512).toInt()
 
+            tick(name)   // pax / longname 分支的 continue 也要计数
             when (type) {
                 'L' -> {                       // GNU long name
                     val data = ByteArray(size.toInt())
@@ -360,6 +424,7 @@ class RootfsManager(private val ctx: Context) {
             }
         }
 
+        onProgress?.invoke(processed, "补齐硬链接")
         // 第二遍：所有普通文件 / 软链接都就位了，硬链接直接复制成实体文件
         for ((target, srcRel, entryName) in pendingHardLinks) {
             try {
@@ -412,11 +477,23 @@ class RootfsManager(private val ctx: Context) {
         return String(b, off, end - off, Charsets.UTF_8)
     }
 
+    /**
+     * ★ 防死循环：某些 ROM 的 InflaterInputStream 在 gzip trailer / 边界上会返回 0，
+     * 旧实现 off 不变 → while 空转，CPU 跑满、无报错、无进度，看起来就是「卡死」。
+     * 连续返回 0 超过 1000 次直接抛，交给外层报清楚，而不是无限等。
+     */
     private fun readFully(input: InputStream, b: ByteArray): Int {
         var off = 0
+        var zeros = 0
         while (off < b.size) {
             val n = input.read(b, off, b.size - off)
             if (n < 0) return off
+            if (n == 0) {
+                if (++zeros > 1000) throw IOException("gzip 流读取停滞（连续返回 0）")
+                Thread.yield()
+                continue
+            }
+            zeros = 0
             off += n
         }
         return off
@@ -424,21 +501,36 @@ class RootfsManager(private val ctx: Context) {
 
     private fun copyExactly(input: InputStream, out: FileOutputStream, size: Long) {
         var left = size
+        var zeros = 0
         val buf = ByteArray(64 * 1024)
         while (left > 0) {
             val n = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
             if (n < 0) break
+            if (n == 0) {
+                if (++zeros > 1000) throw IOException("gzip 流读取停滞（复制中连续返回 0）")
+                Thread.yield()
+                continue
+            }
+            zeros = 0
             out.write(buf, 0, n)
             left -= n
         }
+        if (left > 0) throw IOException("tar 条目数据不完整，还差 $left 字节")
     }
 
     private fun skipFully(input: InputStream, bytes: Int) {
         var left = bytes
+        var zeros = 0
         val buf = ByteArray(8192)
         while (left > 0) {
             val n = input.read(buf, 0, minOf(buf.size, left))
             if (n < 0) break
+            if (n == 0) {
+                if (++zeros > 1000) throw IOException("gzip 流读取停滞（跳过时连续返回 0）")
+                Thread.yield()
+                continue
+            }
+            zeros = 0
             left -= n
         }
     }
