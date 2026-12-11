@@ -67,7 +67,7 @@ object SystemChoiceWizard {
                 "完整 Ubuntu / Windows 映像 = QEMU 整机（v0.2.0 已接入），" +
                 "勾了会自动追加一步下载并装好 QEMU 引擎。\n" +
                 "⚠ TCG 软件模拟、无 KVM，x86 Windows 为体验级速度。"
-            setTextColor(Color.parseColor("#8FA3B8"))
+            setTextColor(Color.parseColor("#9BA1AB"))
             textSize = 12f
             setPadding(dp(6), dp(4), dp(6), dp(14))
         })
@@ -87,7 +87,7 @@ object SystemChoiceWizard {
             }
             val check = CheckBox(activity).apply {
                 isChecked = initial.contains(kind)
-                setTextColor(Color.parseColor("#EAF2FA"))
+                setTextColor(Color.parseColor("#EDF0F3"))
                 text = kind.label
                 textSize = 14f
                 typeface = Typeface.DEFAULT_BOLD
@@ -106,7 +106,7 @@ object SystemChoiceWizard {
                 text = kind.engine + " · " + kind.note
                 textSize = 10f
                 setTextColor(Color.parseColor(
-                    if (kind.runnable) "#728699" else "#F0C674"))
+                    if (kind.runnable) "#8A909A" else "#F0C674"))
                 setPadding(dp(30), dp(2), dp(4), dp(6))
             })
 
@@ -117,7 +117,7 @@ object SystemChoiceWizard {
             body.addView(TextView(activity).apply {
                 text = "下载源 · 官方与国内镜像（点一行选中）"
                 textSize = 10f
-                setTextColor(Color.parseColor("#6E8296"))
+                setTextColor(Color.parseColor("#747982"))
                 setPadding(0, dp(4), 0, dp(4))
             })
 
@@ -126,8 +126,8 @@ object SystemChoiceWizard {
                     hint = "可选：填自己的 Windows 镜像直链（http/https）"
                     textSize = 11f
                     inputType = InputType.TYPE_TEXT_VARIATION_URI
-                    setTextColor(Color.parseColor("#EAF2FA"))
-                    setHintTextColor(Color.parseColor("#6E8296"))
+                    setTextColor(Color.parseColor("#EDF0F3"))
+                    setHintTextColor(Color.parseColor("#747982"))
                     setText(ImageCatalog.customWindowsUrl(activity) ?: "")
                     setPadding(dp(8), dp(6), dp(8), dp(6))
                 } else null)
@@ -148,14 +148,14 @@ object SystemChoiceWizard {
                 texts.addView(TextView(activity).apply {
                     text = item.label + if (item.official) "  ★主站" else ""
                     textSize = 12f
-                    setTextColor(Color.parseColor("#E4EDF6"))
+                    setTextColor(Color.parseColor("#E9EAEC"))
                     maxLines = 1
                     ellipsize = android.text.TextUtils.TruncateAt.END
                 })
                 texts.addView(TextView(activity).apply {
                     text = item.region + " · " + item.probePath
                     textSize = 9f
-                    setTextColor(Color.parseColor("#6E8296"))
+                    setTextColor(Color.parseColor("#747982"))
                     setSingleLine(true)
                     ellipsize = android.text.TextUtils.TruncateAt.END
                 })

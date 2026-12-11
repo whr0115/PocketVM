@@ -43,7 +43,7 @@ object MirrorPicker {
             text = "正在测延迟与下载速度…\n" +
                 "「主站」为官方源，开代理时通常更快；国内源直连更稳。\n" +
                 "点一行选中，再点「用选中的下载」。"
-            setTextColor(Color.parseColor("#8FA3B8"))
+            setTextColor(Color.parseColor("#9BA1AB"))
             textSize = 12f
             setPadding(8, 4, 8, 14)
         })
@@ -73,7 +73,7 @@ object MirrorPicker {
             }
             texts.addView(TextView(activity).apply {
                 text = item.label + if (item.official) "  ★主站" else ""
-                setTextColor(Color.parseColor("#EAF2FA"))
+                setTextColor(Color.parseColor("#EDF0F3"))
                 textSize = 15f
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
@@ -83,7 +83,7 @@ object MirrorPicker {
             texts.addView(TextView(activity).apply {
                 text = item.region + " · " + item.base
                     .removePrefix("https://").take(52)
-                setTextColor(Color.parseColor("#6E8296"))
+                setTextColor(Color.parseColor("#747982"))
                 textSize = 10f
                 setSingleLine(true)
                 ellipsize = android.text.TextUtils.TruncateAt.END

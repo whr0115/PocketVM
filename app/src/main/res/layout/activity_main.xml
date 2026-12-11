@@ -218,7 +218,7 @@
                 android:layout_width="0dp" android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:layout_marginLeft="10dp"
-                android:text="0.2.2 · 0.2.2" android:textSize="13sp"
+                android:text="0.2.3 · 0.2.3" android:textSize="13sp"
                 android:textColor="@color/text_main"
                 android:singleLine="true" android:ellipsize="end" />
             <TextView
@@ -251,7 +251,32 @@
                 android:layout_marginTop="4dp" />
         </LinearLayout>
 
-        <!-- ③ 当前菜单（点一下切换菜单模式） -->
+        <!-- ③ 引擎卡（对齐 ZeroTermux 的「引擎：0.1.20221116」） -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@color/bg_card"
+            android:layout_marginLeft="12dp"
+            android:layout_marginRight="12dp"
+            android:layout_marginBottom="4dp"
+            android:paddingLeft="14dp"
+            android:paddingRight="14dp"
+            android:paddingTop="10dp"
+            android:paddingBottom="10dp">
+            <TextView android:id="@+id/drawerEngine"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="引擎：QEMU 静态 9.2 · 检测中" android:textSize="12sp"
+                android:textColor="@color/text_sub"
+                android:singleLine="true" android:ellipsize="end" />
+            <TextView
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="[最近更新] 2026-12-11 · 双引擎：PRoot 容器 + QEMU 整机"
+                android:textSize="11sp" android:textColor="@color/text_dim"
+                android:layout_marginTop="4dp" />
+        </LinearLayout>
+
+        <!-- ④ 当前菜单（点一下切换菜单模式） -->
         <LinearLayout android:id="@+id/drawerMenuRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -303,7 +328,7 @@
 
         <TextView
             android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:text="v0.2.2 · PRoot + QEMU 双引擎 · 日志在 Download/"
+            android:text="v0.2.3 · PRoot + QEMU 双引擎 · 日志在 Download/"
             android:textSize="10sp" android:textColor="@color/text_dim"
             android:gravity="center"
             android:padding="10dp" />

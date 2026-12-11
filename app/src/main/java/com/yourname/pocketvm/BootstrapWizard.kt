@@ -54,7 +54,7 @@ object BootstrapWizard {
             text = "只这一步需要你选：系统和 proot 各挑一个下载源。\n" +
                 "点「开始」后全自动装完：proot → 系统 → Viewer 页面 → 工具链与桌面 → VNC 与 WebSocket 桥。\n" +
                 "已自动测速并预选最快，你可以改；开了代理就选标「主站」的那条。"
-            setTextColor(Color.parseColor("#8FA3B8"))
+            setTextColor(Color.parseColor("#9BA1AB"))
             textSize = 12f
             setPadding(8, 4, 8, 14)
         })
@@ -97,7 +97,7 @@ object BootstrapWizard {
             }
             texts.addView(TextView(activity).apply {
                 text = item.label + if (item.official) "  ★主站" else ""
-                setTextColor(Color.parseColor("#EAF2FA"))
+                setTextColor(Color.parseColor("#EDF0F3"))
                 textSize = 14f
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
@@ -106,7 +106,7 @@ object BootstrapWizard {
                 LinearLayout.LayoutParams.WRAP_CONTENT))
             texts.addView(TextView(activity).apply {
                 text = item.region + " · " + item.base.removePrefix("https://").take(46)
-                setTextColor(Color.parseColor("#6E8296"))
+                setTextColor(Color.parseColor("#747982"))
                 textSize = 10f
                 setSingleLine(true)
                 ellipsize = android.text.TextUtils.TruncateAt.END

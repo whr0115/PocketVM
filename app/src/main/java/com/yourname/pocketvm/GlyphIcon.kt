@@ -5,18 +5,51 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.Shader
+import android.graphics.drawable.Drawable
 import android.view.View
 
 /**
- * 自绘描边图标：替代之前「emoji + 纯色圆」的宫格图标。
- * 学 ZeroTermux 那种统一线性风格，纯 Canvas、不引图片资源、不引第三方库。
+ * v0.2.3：不再自己画图标了。
+ *
+ * 之前那版是纯 Canvas 手绘 path（SWITCH / BOX / PENGUIN …），被嫌难看。
+ * 现在改成「彩色圆底 + 现成开源图标库的官方 SVG 渲染图」：
+ *   · 主体图标全部来自 Ant Design Icons（阿里 / 蚂蚁集团开源，MIT）
+ *     与 Lucide（ISC），原始 SVG 见 ICONS.md，逐条列了图标名和许可证
+ *   · 圆底只是容器样式（渐变 + 描边），不是图标本身
+ *   · 资源放在 res/drawable-nodpi/ic_*.png，96px 白色透明底，离线可用
+ *
+ * 为什么没直接抠 ZeroTermux 的图标：它 README 里写「图标使用为阿里巴巴ICO
+ * 公用图库…并非商用，如有侵权立即删除」——iconfont 上图标是用户上传、每个
+ * 授权不一。PocketVM 同为学习交流、不商用，但用授权明确的官方开源图标集更稳，
+ * 观感一样是「现成图库」，不是自己乱画。
  */
-enum class Glyph {
-    SWITCH, BOX, BACKUP, BOLT, PENGUIN, MONITOR, GEAR, TERMINAL, FOLDER, LAYERS,
+enum class Glyph(val res: String) {
+    // 常用功能宫格
+    SWITCH("ic_swap"), BOX("ic_codepen"), BACKUP("ic_cloud_upload"), BOLT("ic_thunderbolt"),
+    PENGUIN("ic_appstore"), MONITOR("ic_windows"), GEAR("ic_setting"),
+    TERMINAL("ic_terminal"), FOLDER("ic_folder_open"), LAYERS("ic_database"),
+    // 会话 / 环境
+    PLAY("ic_play_circle"), STOP("ic_pause_circle"), RELOAD("ic_reload"),
+    GLOBE("ic_global"), SAFETY("ic_safety"), DASHBOARD("ic_dashboard"),
+    HDD("ic_hdd"), DOWNLOAD("ic_download"), INBOX("ic_inbox"),
+    LINK("ic_link"), POWER("ic_poweroff"), FILE("ic_file_text"),
+    BUG("ic_bug"), INFO("ic_info_circle"), PLUS("ic_plus"), SYNC("ic_sync"),
+    CLEAR("ic_clear"), COMPASS("ic_compass"), BOOK("ic_book"), API("ic_api"),
+    BLOCK("ic_block"), ROCKET("ic_rocket"), LAYOUT("ic_layout"),
+    // X11 / 桌面
+    SETTING("ic_setting"), CODE("ic_code"), EYE_OFF("ic_eye_invisible"),
+    CLUSTER("ic_cluster"), TOOL("ic_tool"), CLOUD_DOWN("ic_cloud_download"),
+    DESKTOP("ic_desktop"), KEYBOARD("ic_keyboard"), EYE_INVISIBLE("ic_eye_off"),
+    MONITOR2("ic_monitor"), MINUS("ic_minus_circle"),
+    // 美化 / UI
+    SKIN("ic_skin"), FONT("ic_font_size"), FULLSCREEN("ic_fullscreen"),
+    VIDEO("ic_video_camera"), DELETE("ic_delete"), SNOW("ic_snowflake"),
+    SPARKLES("ic_sparkles"), PIP("ic_pip"), EXPERIMENT("ic_experiment"),
+    BG_COLORS("ic_bg_colors"),
 }
 
+/** 彩色圆底 + 现成图标 PNG。圆底是容器，图标是资源，二者分开。 */
 class GlyphIconView(
     context: Context,
     private val glyph: Glyph,
@@ -24,16 +57,18 @@ class GlyphIconView(
 ) : View(context) {
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 0f
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-        color = Color.parseColor("#F2F7FC")
+        strokeWidth = 1.2f
+        color = Color.parseColor("#33FFFFFF")
     }
-    private val solid = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        color = Color.parseColor("#F2F7FC")
+    private var icon: Drawable? = null
+
+    init {
+        val id = context.resources.getIdentifier(glyph.res, "drawable", context.packageName)
+        if (id != 0) {
+            icon = try { context.resources.getDrawable(id, null) } catch (_: Throwable) { null }
+        }
     }
 
     override fun onDraw(c: Canvas) {
@@ -48,124 +83,23 @@ class GlyphIconView(
         val col = Color.parseColor(baseColor)
         fill.shader = LinearGradient(0f, 0f, w, h,
             lighten(col), col, Shader.TileMode.CLAMP)
+        fill.style = Paint.Style.FILL
         c.drawCircle(cx, cy, r - 1f, fill)
         fill.shader = null
-        fill.style = Paint.Style.STROKE
-        fill.strokeWidth = 1.2f
-        fill.color = Color.parseColor("#33FFFFFF")
-        c.drawCircle(cx, cy, r - 1f, fill)
-        fill.style = Paint.Style.FILL
+        c.drawCircle(cx, cy, r - 1f, ring)
 
-        line.strokeWidth = maxOf(2f, w * 0.055f)
-        val s = w * 0.46f          // 图形主体半径
-        val p = Path()
-
-        when (glyph) {
-            Glyph.SWITCH -> {
-                // 上下两条反向箭头
-                line.color = Color.parseColor("#F2F7FC")
-                c.drawLine(cx - s * 0.75f, cy - s * 0.35f, cx + s * 0.6f, cy - s * 0.35f, line)
-                c.drawLine(cx + s * 0.6f, cy - s * 0.35f, cx + s * 0.25f, cy - s * 0.7f, line)
-                c.drawLine(cx + s * 0.6f, cy - s * 0.35f, cx + s * 0.25f, cy, line)
-                c.drawLine(cx + s * 0.75f, cy + s * 0.35f, cx - s * 0.6f, cy + s * 0.35f, line)
-                c.drawLine(cx - s * 0.6f, cy + s * 0.35f, cx - s * 0.25f, cy, line)
-                c.drawLine(cx - s * 0.6f, cy + s * 0.35f, cx - s * 0.25f, cy + s * 0.7f, line)
-            }
-            Glyph.BOX -> {
-                val t = s * 0.55f
-                p.moveTo(cx, cy - s * 0.8f)
-                p.lineTo(cx + t * 1.6f, cy - s * 0.35f)
-                p.lineTo(cx, cy + s * 0.1f)
-                p.lineTo(cx - t * 1.6f, cy - s * 0.35f)
-                p.close()
-                c.drawPath(p, line)
-                c.drawLine(cx - t * 1.6f, cy - s * 0.35f, cx - t * 1.6f, cy + s * 0.55f, line)
-                c.drawLine(cx + t * 1.6f, cy - s * 0.35f, cx + t * 1.6f, cy + s * 0.55f, line)
-                c.drawLine(cx, cy + s * 0.1f, cx, cy + s * 0.95f, line)
-                c.drawLine(cx - t * 1.6f, cy + s * 0.55f, cx, cy + s * 0.95f, line)
-                c.drawLine(cx + t * 1.6f, cy + s * 0.55f, cx, cy + s * 0.95f, line)
-            }
-            Glyph.BACKUP -> {
-                c.drawRoundRect(cx - s, cy - s * 0.85f, cx + s, cy + s * 0.85f,
-                    s * 0.22f, s * 0.22f, line)
-                c.drawLine(cx, cy - s * 0.45f, cx, cy + s * 0.35f, line)
-                c.drawLine(cx, cy + s * 0.35f, cx - s * 0.28f, cy + s * 0.05f, line)
-                c.drawLine(cx, cy + s * 0.35f, cx + s * 0.28f, cy + s * 0.05f, line)
-                c.drawLine(cx - s * 0.55f, cy - s * 0.85f, cx - s * 0.55f, cy - s * 0.6f, line)
-            }
-            Glyph.BOLT -> {
-                p.moveTo(cx + s * 0.15f, cy - s)
-                p.lineTo(cx - s * 0.6f, cy + s * 0.1f)
-                p.lineTo(cx - s * 0.02f, cy + s * 0.1f)
-                p.lineTo(cx - s * 0.2f, cy + s)
-                p.lineTo(cx + s * 0.65f, cy - s * 0.15f)
-                p.lineTo(cx + s * 0.05f, cy - s * 0.15f)
-                p.close()
-                c.drawPath(p, solid)
-            }
-            Glyph.PENGUIN -> {
-                // 极简企鹅：身体 + 头 + 两翅 + 喙
-                c.drawOval(cx - s * 0.52f, cy - s * 0.72f,
-                    cx + s * 0.52f, cy + s * 0.95f, solid)
-                c.drawOval(cx - s * 0.34f, cy - s * 0.98f,
-                    cx + s * 0.34f, cy - s * 0.3f, solid)
-                p.moveTo(cx - s * 0.5f, cy - s * 0.25f)
-                p.lineTo(cx - s * 0.9f, cy + s * 0.35f)
-                p.lineTo(cx - s * 0.42f, cy + s * 0.15f)
-                p.close(); c.drawPath(p, solid)
-                p.reset()
-                p.moveTo(cx + s * 0.5f, cy - s * 0.25f)
-                p.lineTo(cx + s * 0.9f, cy + s * 0.35f)
-                p.lineTo(cx + s * 0.42f, cy + s * 0.15f)
-                p.close(); c.drawPath(p, solid)
-                val beak = Paint(solid).apply { color = Color.parseColor(baseColor) }
-                c.drawOval(cx - s * 0.16f, cy - s * 0.66f,
-                    cx + s * 0.16f, cy - s * 0.48f, beak)
-            }
-            Glyph.MONITOR -> {
-                c.drawRoundRect(cx - s, cy - s * 0.8f, cx + s, cy + s * 0.45f,
-                    s * 0.14f, s * 0.14f, line)
-                c.drawLine(cx, cy + s * 0.45f, cx, cy + s * 0.8f, line)
-                c.drawLine(cx - s * 0.5f, cy + s * 0.8f, cx + s * 0.5f, cy + s * 0.8f, line)
-                c.drawLine(cx - s * 0.6f, cy - s * 0.2f, cx - s * 0.15f, cy - s * 0.2f, line)
-            }
-            Glyph.GEAR -> {
-                c.drawCircle(cx, cy, s * 0.5f, line)
-                c.drawCircle(cx, cy, s * 0.2f, line)
-                for (i in 0 until 8) {
-                    val a = Math.toRadians(i * 45.0)
-                    val x1 = cx + Math.cos(a).toFloat() * s * 0.62f
-                    val y1 = cy + Math.sin(a).toFloat() * s * 0.62f
-                    val x2 = cx + Math.cos(a).toFloat() * s * 0.88f
-                    val y2 = cy + Math.sin(a).toFloat() * s * 0.88f
-                    c.drawLine(x1, y1, x2, y2, line)
-                }
-            }
-            Glyph.TERMINAL -> {
-                c.drawRoundRect(cx - s, cy - s * 0.72f, cx + s, cy + s * 0.72f,
-                    s * 0.16f, s * 0.16f, line)
-                c.drawLine(cx - s * 0.62f, cy - s * 0.24f, cx - s * 0.18f, cy + s * 0.05f, line)
-                c.drawLine(cx - s * 0.18f, cy + s * 0.05f, cx - s * 0.62f, cy + s * 0.34f, line)
-                c.drawLine(cx + s * 0.05f, cy + s * 0.34f, cx + s * 0.6f, cy + s * 0.34f, line)
-            }
-            Glyph.FOLDER -> {
-                c.drawRoundRect(cx - s, cy - s * 0.6f, cx + s, cy + s * 0.72f,
-                    s * 0.14f, s * 0.14f, line)
-                c.drawLine(cx - s, cy - s * 0.25f, cx + s, cy - s * 0.25f, line)
-                c.drawLine(cx - s * 0.75f, cy - s * 0.6f, cx - s * 0.2f, cy - s * 0.6f, line)
-            }
-            Glyph.LAYERS -> {
-                for (i in 0..2) {
-                    val dy = (i - 1) * s * 0.42f
-                    p.reset()
-                    p.moveTo(cx, cy + dy - s * 0.35f)
-                    p.lineTo(cx + s * 0.85f, cy + dy + s * 0.1f)
-                    p.lineTo(cx, cy + dy + s * 0.55f)
-                    p.lineTo(cx - s * 0.85f, cy + dy + s * 0.1f)
-                    p.close()
-                    c.drawPath(p, line)
-                }
-            }
+        val d = icon
+        if (d != null) {
+            // 图标占圆直径的 52%，和 ZeroTermux 宫格观感一致
+            val s = (w * 0.52f).toInt()
+            val left = ((w - s) / 2f).toInt()
+            val top = ((h - s) / 2f).toInt()
+            d.setBounds(left, top, left + s, top + s)
+            d.draw(c)
+        } else {
+            // 资源缺失也不崩：留个白点，日志里能查
+            fill.color = Color.parseColor("#F2F7FC")
+            c.drawCircle(cx, cy, r * 0.18f, fill)
         }
     }
 

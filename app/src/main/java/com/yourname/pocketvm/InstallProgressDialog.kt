@@ -41,7 +41,7 @@ object InstallProgressDialog {
 
         val title = TextView(activity).apply {
             textSize = 18f
-            setTextColor(Color.parseColor("#EAF2FA"))
+            setTextColor(Color.parseColor("#EDF0F3"))
             typeface = Typeface.DEFAULT_BOLD
         }
         root.addView(title)
@@ -63,7 +63,7 @@ object InstallProgressDialog {
 
         val fileLine = TextView(activity).apply {
             textSize = 12f
-            setTextColor(Color.parseColor("#EAF2FA"))
+            setTextColor(Color.parseColor("#EDF0F3"))
             setPadding(0, 10, 0, 2)
             maxLines = 2
         }
@@ -71,7 +71,7 @@ object InstallProgressDialog {
 
         val sizeLine = TextView(activity).apply {
             textSize = 12f
-            setTextColor(Color.parseColor("#8FA3B8"))
+            setTextColor(Color.parseColor("#9BA1AB"))
         }
         root.addView(sizeLine)
 
@@ -85,7 +85,7 @@ object InstallProgressDialog {
         root.addView(TextView(activity).apply {
             text = "安装步骤"
             textSize = 11f
-            setTextColor(Color.parseColor("#6E8296"))
+            setTextColor(Color.parseColor("#747982"))
             setPadding(0, 6, 0, 4)
         })
 
@@ -94,7 +94,7 @@ object InstallProgressDialog {
             TextView(activity).apply {
                 text = "  · $name"
                 textSize = 12f
-                setTextColor(Color.parseColor("#728699"))
+                setTextColor(Color.parseColor("#8A909A"))
                 setPadding(0, 3, 0, 3)
                 steps.addView(this)
             }
@@ -104,7 +104,7 @@ object InstallProgressDialog {
         val logBox = TextView(activity).apply {
             textSize = 10f
             typeface = Typeface.MONOSPACE
-            setTextColor(Color.parseColor("#6E8296"))
+            setTextColor(Color.parseColor("#747982"))
             setPadding(0, 10, 0, 0)
             maxLines = 7
         }
@@ -180,7 +180,7 @@ object InstallProgressDialog {
                 tv.setTextColor(Color.parseColor(
                     if (n < s.step || (s.finished && !s.failed)) "#7BD88F"
                     else if (n == s.step && s.running) "#7BD8C0"
-                    else "#728699"))
+                    else "#8A909A"))
             }
 
             logBox.text = AppLog.tail(7)

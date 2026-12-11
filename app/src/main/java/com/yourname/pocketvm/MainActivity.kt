@@ -37,6 +37,7 @@ class MainActivity : Activity() {
     private lateinit var drawerMenuRow: LinearLayout
     private lateinit var drawerMenuLabel: TextView
     private lateinit var drawerMenuArrow: TextView
+    private lateinit var drawerEngine: TextView
     private lateinit var chipStatus: TextView
     private lateinit var subtitle: TextView
     private lateinit var termPanel: LinearLayout
@@ -71,7 +72,8 @@ class MainActivity : Activity() {
     private var quickExpanded = true
     private var menuMode = MenuMode.PROGRAM
 
-    private data class Entry(val icon: String, val title: String, val sub: String, val run: () -> Unit)
+    /** v0.2.3：列表项图标也换成开源图标库的 PNG，不再用 emoji / 自绘 */
+    private data class Entry(val icon: Glyph, val title: String, val sub: String, val run: () -> Unit)
     private data class Group(val name: String, val entries: List<Entry>)
     private data class Quick(val glyph: Glyph, val title: String, val color: String, val run: () -> Unit)
 
@@ -98,6 +100,7 @@ class MainActivity : Activity() {
         drawerMenuLabel = findViewById(R.id.drawerMenuLabel)
         drawerMenuArrow = findViewById(R.id.drawerMenuArrow)
         chipStatus = findViewById(R.id.chipStatus)
+        drawerEngine = findViewById(R.id.drawerEngine)
         subtitle = findViewById(R.id.subtitle)
         termPanel = findViewById(R.id.termPanel)
         filePanel = findViewById(R.id.filePanel)
@@ -112,7 +115,7 @@ class MainActivity : Activity() {
         // 窄屏适配：抽屉最多 292dp，且至少给右侧留 40dp，避免小屏上整个盖住 / 文字被裁
         val dm = resources.displayMetrics
         drawerWidthPx = minOf(
-            (292 * dm.density).toInt(),
+            (300 * dm.density).toInt(),
             (dm.widthPixels - 40 * dm.density).toInt().coerceAtLeast((220 * dm.density).toInt())
         )
         drawer.layoutParams.width = drawerWidthPx
@@ -149,7 +152,7 @@ class MainActivity : Activity() {
         findViewById<TextView>(R.id.btnSend).setOnClickListener { send() }
         input.setOnEditorActionListener { _, _, _ -> send(); true }
 
-        drawerVersionText.text = "0.2.2 · 0.2.2"
+        drawerVersionText.text = "0.2.3 · 0.2.3"
         drawerVersion.setOnClickListener { setDrawer(false); handler.postDelayed({ about() }, 180) }
         drawerMenuRow.setOnClickListener { showMenuModeDialog() }
         menuMode = try {
@@ -208,61 +211,130 @@ class MainActivity : Activity() {
         groupExpanded.clear(); groupSections.clear()
         menuList.removeAllViews()
 
+        // v0.2.3：分组结构对齐 ZeroTermux 截图 —— Menu 菜单 / 常用功能 / 开发环境 /
+        // X11功能 / 美化·UI / 插件·引擎 在前，后面才是我们自己的功能分组。
+        // 「有的功能接真实现，没有的留成占位条目」，界面先摆到位，以后加功能只改一行。
         val groups = listOf(
-            Group("会话", listOf(
-                Entry("⚡", "一键装好 / 继续", "选源后全自动：proot / 系统 / 桌面 / Viewer") {
-                    BootstrapManager.manual(this, ::refreshStatus, chooseMirror = false)
+            Group("Menu 菜单", listOf(
+                Entry(Glyph.LAYOUT, "程序菜单", "切全部展开 / 全部收起 / 仅常用功能") {
+                    showMenuModeDialog()
                 },
-                Entry("▶", "启动 Linux", "起会话并自动拉起桌面，跳过下载流水线") { start(false) },
-                Entry("■", "停止会话", "回收进程组") { stop() },
-                Entry("⟳", "重装 rootfs", "只换系统，home 里的代码不丢") { confirmReinstall() },
+                Entry(Glyph.BOOK, "默认菜单", "恢复默认展开状态") { resetMenuMode() },
+                Entry(Glyph.SYNC, "更新", "检查新版本 · 暂未实现，收纳位") {
+                    reserved("更新", "在线检查版本还没接。当前版本可在顶部版本卡 / 侧栏「关于」里看。")
+                },
+                Entry(Glyph.BACKUP, "备份", "把 home 打成 ZIP 存到 downloads/") {
+                    backupRestoreDialog()
+                },
+                Entry(Glyph.PLUS, "＋ 添加菜单", "自定义菜单项 · 暂未实现，收纳位") {
+                    reserved("添加菜单", "自定义菜单还没做。现在往 buildDrawer() 的 groups / quicks 里加一行就会出现在这里。")
+                },
             )),
-            Group("环境与下载", listOf(
-                Entry("◈", "选择系统", "迷你版 / 完整 Ubuntu / Windows，可多选") {
-                    chooseSystems()
+            Group("开发环境", listOf(
+                Entry(Glyph.CODE, "C / GCC", "发送 gcc --version") { sendCmd("gcc --version") },
+                Entry(Glyph.BOOK, "JAVA", "发送 javac -version") { sendCmd("javac -version") },
+                Entry(Glyph.TERMINAL, "PYTHON", "进入 python3") { sendCmd("python3") },
+                Entry(Glyph.COMPASS, "PHP", "发送 php -v") { sendCmd("php -v") },
+                Entry(Glyph.API, "NPM", "发送 node -v && npm -v") {
+                    sendCmd("node -v && npm -v")
                 },
-                Entry("🔀", "切换源", "只改下载偏好，不启动任何下载") { pickSourceOnly() },
-                Entry("↺", "重置一键安装", "清完成标记，从断点重跑（不删系统与代码）") {
+                Entry(Glyph.FOLDER, "打开项目", "文件管理跳到 home/（你的代码在这）") {
+                    showPanel(files = true); browser.jump("home")
+                },
+            )),
+            Group("X11功能", listOf(
+                Entry(Glyph.SETTING, "X11 设置", "对应 start-desktop.sh，可直接编辑") {
+                    showPanel(files = true); browser.jump("config")
+                },
+                Entry(Glyph.TERMINAL, "显示终端", "右侧切回 xterm.js 终端") { showPanel(files = false) },
+                Entry(Glyph.EYE_OFF, "隐藏终端", "右侧切到文件管理") { showPanel(files = true) },
+                Entry(Glyph.CLUSTER, "X11 环境", "等价于「启动 Linux」会话 + 桌面") { start(false) },
+                Entry(Glyph.TOOL, "修环境", "重置一键安装，从断点重跑不删代码") {
                     confirmBootstrapReset()
                 },
-                Entry("💾", "存储权限", "开「所有文件访问权限」，用户数据不丢") {
+                Entry(Glyph.CLOUD_DOWN, "安装 X11", "我们装的是 Xfce + TigerVNC :1") {
+                    sendCmd("bash /mnt/host/config/start-desktop.sh")
+                },
+                Entry(Glyph.KEYBOARD, "显示键盘", "ESC / TAB / Ctrl / Alt / 方向键") {
+                    showKeyBar(true)
+                },
+                Entry(Glyph.EYE_INVISIBLE, "隐藏键盘", "收起底部多功能键盘") { showKeyBar(false) },
+                Entry(Glyph.DESKTOP, "VNC", "只给连接地址，不绑定任何客户端") {
+                    VncClientHelper.showInfo(this)
+                },
+            )),
+            Group("美化 / UI", listOf(
+                Entry(Glyph.PIP, "悬浮窗口", "暂未实现，收纳位") {
+                    reserved("悬浮窗口", "Android 悬浮窗权限 + 小窗终端还没做，先留位置。")
+                },
+                Entry(Glyph.SKIN, "美化设置", "暂未实现，收纳位") {
+                    reserved("美化设置", "主题色 / 圆角 / 强调色切换还没做，先留位置。")
+                },
+                Entry(Glyph.FONT, "字体设置", "暂未实现，收纳位") {
+                    reserved("字体设置", "终端字号与字体切换还没做，先留位置。")
+                },
+                Entry(Glyph.FULLSCREEN, "全屏模式", "隐藏状态栏 / 再点恢复") { toggleFullscreen() },
+                Entry(Glyph.SNOW, "雪花(关)", "暂未实现，收纳位") {
+                    reserved("雪花特效", "粒子 / 雪花动画还没做，先留位置。")
+                },
+                Entry(Glyph.VIDEO, "视频背景", "暂未实现，收纳位") {
+                    reserved("视频背景", "终端视频背景还没做，先留位置。")
+                },
+                Entry(Glyph.SPARKLES, "粒子动画", "暂未实现，收纳位") {
+                    reserved("粒子动画", "粒子动画还没做，先留位置。")
+                },
+                Entry(Glyph.DELETE, "清空美化", "暂未实现，收纳位") {
+                    reserved("清空美化", "恢复默认外观的入口还没做，先留位置。")
+                },
+            )),
+            Group("插件 / 引擎", listOf(
+                Entry(Glyph.KEYBOARD, "AxManager 插件", "后台收敛插件 · 独立 zip") { axPluginInfo() },
+                Entry(Glyph.EXPERIMENT, "QEMU 引擎", "静态 QEMU 9.2 · 选源下载安装") {
+                    EngineInstallDialog.show(this) { refreshStatus() }
+                },
+                Entry(Glyph.BLOCK, "更多插件", "暂未实现，收纳位") {
+                    reserved("更多插件", "插件市场 / 本地插件加载还没做，先留位置。")
+                },
+            )),
+            Group("会话", listOf(
+                Entry(Glyph.BOLT, "一键装好 / 继续", "选源后全自动：proot / 系统 / 桌面 / Viewer") {
+                    BootstrapManager.manual(this, ::refreshStatus, chooseMirror = false)
+                },
+                Entry(Glyph.PLAY, "启动 Linux", "起会话并自动拉起桌面，跳过下载流水线") { start(false) },
+                Entry(Glyph.STOP, "停止会话", "回收进程组") { stop() },
+                Entry(Glyph.RELOAD, "重装 rootfs", "只换系统，home 里的代码不丢") { confirmReinstall() },
+            )),
+            Group("环境与下载", listOf(
+                Entry(Glyph.PENGUIN, "选择系统", "迷你版 / 完整 Ubuntu / Windows，可多选") {
+                    chooseSystems()
+                },
+                Entry(Glyph.SWITCH, "切换源", "只改下载偏好，不启动任何下载") { pickSourceOnly() },
+                Entry(Glyph.SYNC, "重置一键安装", "清完成标记，从断点重跑（不删系统与代码）") {
+                    confirmBootstrapReset()
+                },
+                Entry(Glyph.SAFETY, "存储权限", "开「所有文件访问权限」，用户数据不丢") {
                     StorageManager.openPermissionSettings(this)
                 },
             )),
-            Group("高级 / 下载工具", listOf(
-                Entry("⬇", "下载 proot", "175 KB · APK 已内置，一般不用点") { downloadProot() },
-                Entry("📥", "导入 proot", "选已下好的 .tar.gz 整包") { pickProot() },
-                Entry("🌐", "迷你版镜像测速", "Ubuntu base 直链延迟 / 网速") {
-                    MirrorPicker.show(this, MirrorKind.ROOTFS) { p ->
-                        appendSystem("[✓] 迷你版源已设为：${p.label}\n"); refreshStatus()
-                    }
-                },
-                Entry("🗂", "查看已下载镜像", "downloads/ 里的 ISO / Windows 包") {
-                    showPanel(files = true); browser.jump("downloads")
-                },
-                Entry("🧹", "清理旧版残留", "删 /sdcard/PocketVM/rootfs 旧系统（后台执行）") {
-                    cleanupLegacyRootfs()
-                },
-            )),
             Group("桌面 / VNC", listOf(
-                Entry("🖥", "启动 VNC 桌面", "Xfce + TigerVNC :1；放了 Viewer 页面会顺带起 WS 桥") {
+                Entry(Glyph.DESKTOP, "启动 VNC 桌面", "Xfce + TigerVNC :1；放了 Viewer 页面会顺带起 WS 桥") {
                     sendCmd("bash /mnt/host/config/start-desktop.sh")
                 },
-                Entry("📡", "VNC 连接地址", "裸 RFB 与浏览器网址，都只给地址") {
+                Entry(Glyph.LINK, "VNC 连接地址", "裸 RFB 与浏览器网址，都只给地址") {
                     VncClientHelper.showInfo(this)
                 },
-                Entry("⏹", "停止桌面 :1", "连桌面带 WebSocket 桥一起停") {
+                Entry(Glyph.POWER, "停止桌面 :1", "连桌面带 WebSocket 桥一起停") {
                     sendCmd("vncserver -kill :1; [ -f /tmp/pocketvm-websockify.pid ] && kill $(cat /tmp/pocketvm-websockify.pid) 2>/dev/null; true")
                 },
             )),
             Group("QEMU 虚拟机", listOf(
-                Entry("🖥", "打开 QEMU 面板", "选镜像 / 预设 / 内存，起整机") {
+                Entry(Glyph.MONITOR, "打开 QEMU 面板", "选镜像 / 预设 / 内存，起整机") {
                     QemuWizard.show(this)
                 },
-                Entry("⬇", "安装 / 更新引擎", "静态 QEMU 9.2 · 官方直链 + 加速源测速") {
+                Entry(Glyph.DOWNLOAD, "安装 / 更新引擎", "静态 QEMU 9.2 · 官方直链 + 加速源测速") {
                     EngineInstallDialog.show(this) { refreshStatus() }
                 },
-                Entry("📡", "QEMU VNC 地址", "127.0.0.1:5902 · 与容器 5901 不冲突") {
+                Entry(Glyph.LINK, "QEMU VNC 地址", "127.0.0.1:5902 · 与容器 5901 不冲突") {
                     AlertDialog.Builder(this)
                         .setTitle("QEMU 整机 · VNC 地址")
                         .setMessage(QemuEngine.connectionInfo())
@@ -274,48 +346,60 @@ class MainActivity : Activity() {
                         }
                         .setNegativeButton("关闭", null).show()
                 },
-                Entry("⏹", "停止 QEMU", "只关整机，容器会话保留") {
+                Entry(Glyph.STOP, "停止 QEMU", "只关整机，容器会话保留") {
                     startService(Intent(this, SessionService::class.java)
                         .setAction(SessionService.ACTION_QEMU_STOP))
                     QemuState.running = false
                     refreshStatus()
                 },
             )),
+            Group("高级 / 下载工具", listOf(
+                Entry(Glyph.DOWNLOAD, "下载 proot", "175 KB · APK 已内置，一般不用点") { downloadProot() },
+                Entry(Glyph.INBOX, "导入 proot", "选已下好的 .tar.gz 整包") { pickProot() },
+                Entry(Glyph.DASHBOARD, "迷你版镜像测速", "Ubuntu base 直链延迟 / 网速") {
+                    MirrorPicker.show(this, MirrorKind.ROOTFS) { pp ->
+                        appendSystem("[✓] 迷你版源已设为：${pp.label}\n"); refreshStatus()
+                    }
+                },
+                Entry(Glyph.HDD, "查看已下载镜像", "downloads/ 里的 ISO / Windows 包") {
+                    showPanel(files = true); browser.jump("downloads")
+                },
+                Entry(Glyph.DELETE, "清理旧版残留", "删 /sdcard/PocketVM/rootfs 旧系统（后台执行）") {
+                    cleanupLegacyRootfs()
+                },
+            )),
             Group("视图", listOf(
-                Entry("▤", "终端", "xterm.js · 颜色 / vim 全屏") { showPanel(files = false) },
-                Entry("📁", "文件管理", "/sdcard/PocketVM · 右侧浏览") { showPanel(files = true) },
-                Entry("🅣", "文本模式", "ANSI 过滤，WebView 异常时兜底") { setTextMode(!textMode) },
-                Entry("⌨", "多功能键盘", "ESC / TAB / Ctrl / Alt / 方向键 · 显示或隐藏") { toggleKeyBar() },
+                Entry(Glyph.TERMINAL, "终端", "xterm.js · 颜色 / vim 全屏") { showPanel(files = false) },
+                Entry(Glyph.FOLDER, "文件管理", "/sdcard/PocketVM · 右侧浏览") { showPanel(files = true) },
+                Entry(Glyph.FILE, "文本模式", "ANSI 过滤，WebView 异常时兜底") { setTextMode(!textMode) },
+                Entry(Glyph.KEYBOARD, "多功能键盘", "ESC / TAB / Ctrl / Alt / 方向键 · 显示或隐藏") {
+                    toggleKeyBar()
+                },
             )),
             Group("工具", listOf(
-                Entry("📄", "运行日志", "TXT · logs/ 与 Download/ 都能找到") { showLogs() },
-                Entry("💥", "崩溃日志", "上次闪退的堆栈，发我可定位") { showCrashLog() },
-                Entry("🔋", "保活设置", "关电池优化 / 开自启动") { openBatterySettings() },
-                Entry("🔍", "设备自检", "Android / 内核 / 页大小") { deviceInfo() },
-                Entry("❓", "关于", "版本与目录说明") { about() },
+                Entry(Glyph.FILE, "运行日志", "TXT · logs/ 与 Download/ 都能找到") { showLogs() },
+                Entry(Glyph.BUG, "崩溃日志", "上次闪退的堆栈，发我可定位") { showCrashLog() },
+                Entry(Glyph.BOLT, "保活设置", "关电池优化 / 开自启动") { openBatterySettings() },
+                Entry(Glyph.INFO, "设备自检", "Android / 内核 / 页大小") { deviceInfo() },
+                Entry(Glyph.INFO, "关于", "版本与目录说明") { about() },
             )),
-            // ↓↓↓ 以下是收纳位：先在界面上占好位置，以后实现好了直接往 entries 里塞
+            // ↓↓↓ 纯收纳位：先在界面上占好位置，以后实现好了直接往 entries 里塞
             Group("创建项目", emptyList()),
-            Group("美化 / UI", emptyList()),
-            Group("插件 / 引擎", listOf(
-                Entry("🧩", "AxManager 插件说明", "后台收敛插件在独立 zip，点开看用法") { axPluginInfo() },
-            )),
             Group("ROOT / ADB", emptyList()),
             Group("线上功能", emptyList()),
             Group("配置终端", emptyList()),
         )
 
         val quicks = listOf(
-            Quick(Glyph.LAYERS, "选择系统", "#2E7D6B") { chooseSystems() },
-            Quick(Glyph.SWITCH, "切换源", "#3A6E8F") { pickSourceOnly() },
-            Quick(Glyph.BOX, "容器切换", "#5A4B9C") { profileDialog() },
-            Quick(Glyph.BACKUP, "备份 / 恢复", "#2F6DB3") { backupRestoreDialog() },
-            Quick(Glyph.BOLT, "一键装好", "#B0792F") {
+            Quick(Glyph.SWITCH, "切换源", "#1FA463") { pickSourceOnly() },
+            Quick(Glyph.BOX, "容器切换", "#7A56C2") { profileDialog() },
+            Quick(Glyph.BACKUP, "备份 / 恢复", "#2C7BE5") { backupRestoreDialog() },
+            Quick(Glyph.BOLT, "一键装好", "#E8A33D") {
                 BootstrapManager.manual(this, ::refreshStatus, chooseMirror = false)
             },
-            Quick(Glyph.PENGUIN, "发行版本", "#3E7A4A") { distroDialog() },
-            Quick(Glyph.MONITOR, "QEMU 整机", "#7A3B3B") { QemuWizard.show(this) },
-            Quick(Glyph.GEAR, "PocketVM 设置", "#4A6070") { settingsDialog() },
+            Quick(Glyph.LAYERS, "发行版本", "#2E9E5B") { distroDialog() },
+            Quick(Glyph.MONITOR, "QEMU", "#3A6EA5") { QemuWizard.show(this) },
+            Quick(Glyph.GEAR, "PocketVM设置", "#2C7A7B") { settingsDialog() },
         )
 
         // ---- 常用功能卡（可折叠，3 列宫格）----
@@ -334,13 +418,13 @@ class MainActivity : Activity() {
             text = "常用功能"
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#E4EDF6"))
+            setTextColor(Color.parseColor("#E9EAEC"))
         })
         head.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         quickArrow = TextView(this).apply {
             text = if (quickExpanded) "∧" else "∨"
             textSize = 15f
-            setTextColor(Color.parseColor("#728699"))
+            setTextColor(Color.parseColor("#8A909A"))
         }
         head.addView(quickArrow)
         card.addView(head)
@@ -370,7 +454,7 @@ class MainActivity : Activity() {
             val section = groupSection(g)
             groupSections.add(section)
             menuList.addView(section, cardLp())
-            groupExpanded[g.name] = (g.name == "会话")   // 默认只展开「会话」
+            groupExpanded[g.name] = g.name in setOf("Menu 菜单", "X11功能", "美化 / UI", "会话")
         }
         applyMenuMode()
     }
@@ -396,7 +480,7 @@ class MainActivity : Activity() {
             text = q.title
             textSize = 11f
             gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#E4EDF6"))
+            setTextColor(Color.parseColor("#E9EAEC"))
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(0, dp(7), 0, 0)
@@ -422,13 +506,13 @@ class MainActivity : Activity() {
             text = g.name
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#E4EDF6"))
+            setTextColor(Color.parseColor("#E9EAEC"))
         })
         head.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         val arrow = TextView(this).apply {
             text = "∨"
             textSize = 15f
-            setTextColor(Color.parseColor("#728699"))
+            setTextColor(Color.parseColor("#8A909A"))
         }
         groupArrows[g.name] = arrow
         head.addView(arrow)
@@ -442,7 +526,7 @@ class MainActivity : Activity() {
             body.addView(TextView(this).apply {
                 text = "暂无功能 · 这是收纳位，以后往 groups 里加一行 Entry 就出现"
                 textSize = 10f
-                setTextColor(Color.parseColor("#6E8296"))
+                setTextColor(Color.parseColor("#747982"))
                 setPadding(dp(10), dp(8), dp(10), dp(8))
             })
         } else {
@@ -846,18 +930,14 @@ class MainActivity : Activity() {
         background = this@MainActivity.getDrawable(R.drawable.bg_item)
         setOnClickListener { setDrawer(false); handler.postDelayed({ e.run() }, 180) }
 
-        addView(TextView(this@MainActivity).apply {
-            text = e.icon
-            textSize = 19f
-            setTextColor(Color.parseColor("#7BD8C0"))
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(38, LinearLayout.LayoutParams.WRAP_CONTENT)
-        })
+        val badge = dp(30)
+        addView(GlyphIconView(this@MainActivity, e.icon, "#3B4A55"),
+            LinearLayout.LayoutParams(badge, badge).apply { rightMargin = dp(10) })
         val texts = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
         texts.addView(TextView(this@MainActivity).apply {
             text = e.title
             textSize = 14f
-            setTextColor(Color.parseColor("#E4EDF6"))
+            setTextColor(Color.parseColor("#E9EAEC"))
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
         }, LinearLayout.LayoutParams(
@@ -866,7 +946,7 @@ class MainActivity : Activity() {
         texts.addView(TextView(this@MainActivity).apply {
             text = e.sub
             textSize = 10f
-            setTextColor(Color.parseColor("#728699"))
+            setTextColor(Color.parseColor("#8A909A"))
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
         }, LinearLayout.LayoutParams(
@@ -877,18 +957,46 @@ class MainActivity : Activity() {
     }
 
     private fun toggleKeyBar() {
-        val show = keyBarScroll.visibility != View.VISIBLE
+        showKeyBar(keyBarScroll.visibility != View.VISIBLE)
+    }
+
+    /** X11功能分组里的「显示键盘 / 隐藏键盘」 */
+    private fun showKeyBar(show: Boolean) {
         keyBarScroll.visibility = if (show) View.VISIBLE else View.GONE
         if (!show) extraKeys.reset()
         status.text = if (show)
             "多功能键盘已显示 · CTRL/ALT 点一下粘滞，再按字符即组合" else "多功能键盘已隐藏"
     }
 
+    /** Menu 菜单 → 默认菜单 */
+    private fun resetMenuMode() {
+        menuMode = MenuMode.PROGRAM
+        saveMenuMode()
+        drawerMenuLabel.text = "当前菜单: ${menuMode.label}"
+        setQuickExpanded(true)
+        groupBodies.keys.forEach { setGroupExpanded(it, it in setOf(
+            "Menu 菜单", "X11功能", "美化 / UI", "会话")) }
+        status.text = "已恢复默认菜单"
+    }
+
+    /** 美化 / UI → 全屏模式（只隐藏状态栏，不动终端内容） */
+    private fun toggleFullscreen() {
+        val v = window.decorView
+        val full = (v.systemUiVisibility and android.view.View.SYSTEM_UI_FLAG_FULLSCREEN) == 0
+        v.systemUiVisibility = if (full) {
+            android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or
+                android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        } else {
+            0
+        }
+        status.text = if (full) "全屏模式已开（再点「全屏模式」恢复）" else "已退出全屏"
+    }
+
     private fun setDrawer(open: Boolean) {
         drawerOpen = open
         drawerMask.visibility = if (open) View.VISIBLE else View.GONE
         val w = if (drawerWidthPx > 0) drawerWidthPx.toFloat()
-            else (292 * resources.displayMetrics.density)
+            else (300 * resources.displayMetrics.density)
         drawer.animate().translationX(if (open) 0f else -w).setDuration(220).start()
     }
 
@@ -931,7 +1039,7 @@ class MainActivity : Activity() {
         val tv = TextView(this).apply {
             this.text = text
             textSize = 12f
-            setTextColor(Color.parseColor("#C8D8E8"))
+            setTextColor(Color.parseColor("#D2D6DC"))
             setTextIsSelectable(true)
         }
         return android.widget.ScrollView(this).apply {
@@ -952,7 +1060,7 @@ class MainActivity : Activity() {
     private fun appendSystemInfo() {
         if (infoShown) return
         infoShown = true
-        val info = "PocketVM 0.2.2 · xterm.js 终端\r\n" +
+        val info = "PocketVM 0.2.3 · xterm.js 终端\r\n" +
             "rootfs: ${RootfsSource.DISTRO_LABEL}\r\n" +
             "系统源: ${DownloadPrefs.currentLabel(this, MirrorKind.ROOTFS)}\r\n" +
             "proot : 内置整包优先 / 备用源 ${DownloadPrefs.currentLabel(this, MirrorKind.PROOT)}\r\n" +
@@ -999,6 +1107,9 @@ class MainActivity : Activity() {
         status.text = short + " · " + StorageManager.statusText(this)
         chipStatus.text = "● " + if (BootstrapManager.isDone(this)) "已装好" else boot
         drawerState.text = "● " + short
+        val archs = try { QemuEngine.installedArchs(this) } catch (_: Throwable) { emptyList() }
+        drawerEngine.text = "引擎：QEMU 静态 9.2 · " +
+            if (archs.isEmpty()) "未安装" else "已装 " + archs.joinToString("/")
     }
 
     private fun onProgress(st: RootfsDownloader.Status) {

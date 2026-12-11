@@ -87,7 +87,7 @@ class FileBrowser(
         if (files.isEmpty()) {
             list.addView(TextView(activity).apply {
                 text = "（空目录）"
-                setTextColor(Color.parseColor("#6E8296"))
+                setTextColor(Color.parseColor("#747982"))
                 textSize = 13f
                 setPadding(16, 24, 16, 24)
             })
@@ -129,7 +129,7 @@ class FileBrowser(
         }
         texts.addView(TextView(activity).apply {
             text = name
-            setTextColor(Color.parseColor("#E4EDF6"))
+            setTextColor(Color.parseColor("#E9EAEC"))
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
             maxLines = 1
@@ -137,7 +137,7 @@ class FileBrowser(
         })
         texts.addView(TextView(activity).apply {
             text = meta
-            setTextColor(Color.parseColor("#728699"))
+            setTextColor(Color.parseColor("#8A909A"))
             textSize = 10f
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END

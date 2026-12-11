@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg_app">#0E1116</color>
-    <color name="bg_bar">#161C25</color>
-    <color name="bg_panel">#121821</color>
-    <color name="bg_card">#1B2430</color>
-    <color name="stroke">#2A3646</color>
-    <color name="text_main">#E4EDF6</color>
-    <color name="text_sub">#8FA3B8</color>
-    <color name="text_dim">#6E8296</color>
-    <color name="accent">#7BD8C0</color>
+    <color name="bg_app">#111215</color>
+    <color name="bg_bar">#1E1F23</color>
+    <color name="bg_panel">#15161A</color>
+    <color name="bg_card">#2A2B31</color>
+    <color name="stroke">#37383F</color>
+    <color name="text_main">#E9EAEC</color>
+    <color name="text_sub">#9BA1AB</color>
+    <color name="text_dim">#747982</color>
+    <color name="accent">#4ECBB0</color>
     <color name="accent_dim">#2C5F56</color>
     <color name="warn">#F0C674</color>
     <color name="error">#E06C75</color>

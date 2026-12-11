@@ -63,13 +63,13 @@ object QemuWizard {
 
         val imageBtn = TextView(activity).apply {
             textSize = 13f
-            setTextColor(Color.parseColor("#E4EDF6"))
+            setTextColor(Color.parseColor("#E9EAEC"))
             background = activity.getDrawable(R.drawable.bg_item)
             setPadding(dp(12), dp(12), dp(12), dp(12))
         }
         val presetBtn = TextView(activity).apply {
             textSize = 13f
-            setTextColor(Color.parseColor("#E4EDF6"))
+            setTextColor(Color.parseColor("#E9EAEC"))
             background = activity.getDrawable(R.drawable.bg_item)
             setPadding(dp(12), dp(12), dp(12), dp(12))
         }
@@ -125,8 +125,8 @@ object QemuWizard {
         val ram = EditText(activity).apply {
             hint = "内存 MB（256~6144，默认按预设）"
             inputType = InputType.TYPE_CLASS_NUMBER
-            setTextColor(Color.parseColor("#E4EDF6"))
-            setHintTextColor(Color.parseColor("#6E8296"))
+            setTextColor(Color.parseColor("#E9EAEC"))
+            setHintTextColor(Color.parseColor("#747982"))
             textSize = 12f
             setPadding(dp(10), dp(10), dp(10), dp(10))
             background = activity.getDrawable(R.drawable.bg_input)
@@ -139,7 +139,7 @@ object QemuWizard {
             text = "提示：教学镜像是 .tar.gz 包，需先解压出里面的 vhd / qcow2 才会出现在这里。" +
                 "容器里执行 tar -xzf 即可，解压到 /sdcard/PocketVM/qemu/。"
             textSize = 10f
-            setTextColor(Color.parseColor("#728699"))
+            setTextColor(Color.parseColor("#8A909A"))
             setPadding(dp(4), dp(10), dp(4), dp(4))
         })
 
