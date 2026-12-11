@@ -402,6 +402,124 @@ PY
   log "Release 已发布: https://github.com/$GITHUB_REPO/releases/tag/v$NEW_VERSION"
 }
 
+# ---------- 网页下载页（GitHub Pages） ----------
+# 每次发版把最新 APK 的信息写进 gh-pages 的 index.html，页面地址固定：
+#   https://<owner>.github.io/<repo>/
+publish_download_page() {
+  [ "$DO_RELEASE" -eq 1 ] && [ "$DO_PUSH" -eq 1 ] || return 0
+  [ -n "$GITHUB_TOKEN" ] || return 0
+
+  local auth page_dir apk_url apk_sha apk_size build_time owner page_url
+  auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
+  page_dir="$ROOT/.pages-work"
+  owner="${GITHUB_REPO%%/*}"
+  page_url="https://$owner.github.io/${GITHUB_REPO##*/}/"
+  apk_url="https://github.com/$GITHUB_REPO/releases/download/v$NEW_VERSION/$ASSET"
+  apk_sha="$(sha256sum "$ROOT/dist/$ASSET" | cut -d' ' -f1)"
+  apk_size="$(du -h "$ROOT/dist/$ASSET" | cut -f1 | tr -d ' ')"
+  build_time="$(date '+%Y-%m-%d %H:%M')"
+
+  git worktree remove --force "$page_dir" >/dev/null 2>&1 || true
+  rm -rf "$page_dir"
+  git worktree prune >/dev/null 2>&1 || true
+
+  if git -c http.extraHeader="Authorization: Basic $auth" ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+    git -c http.extraHeader="Authorization: Basic $auth" fetch origin gh-pages >/dev/null 2>&1 || true
+    git worktree add -f -B gh-pages "$page_dir" origin/gh-pages >/dev/null 2>&1 \
+      || die "无法检出 gh-pages 分支"
+  else
+    git worktree add --detach "$page_dir" HEAD >/dev/null 2>&1 \
+      || die "无法创建 gh-pages 工作区"
+    git -C "$page_dir" checkout --orphan gh-pages >/dev/null 2>&1
+    git -C "$page_dir" rm -rf . >/dev/null 2>&1 || true
+  fi
+
+  cat > "$page_dir/index.html" <<HTML
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PocketVM v$NEW_VERSION 下载</title>
+<style>
+  :root { color-scheme: dark; --accent:#4f8cff; --bg:#0b1020; --card:#141b31; --muted:#9aa6c4; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
+         padding:24px; background:radial-gradient(1200px 600px at 20% -10%,#1d2b5c 0%,var(--bg) 55%);
+         color:#eef2ff; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
+  .card { width:100%; max-width:520px; background:linear-gradient(180deg,#17203a,#101728);
+          border:1px solid #243154; border-radius:20px; padding:32px 28px 24px;
+          box-shadow:0 24px 60px rgba(0,0,0,.45); }
+  .logo { width:56px; height:56px; border-radius:16px; display:grid; place-items:center;
+          background:linear-gradient(135deg,var(--accent),#8a5cff); font-weight:800; font-size:20px; letter-spacing:1px; }
+  h1 { margin:16px 0 4px; font-size:26px; }
+  .sub { margin:0; color:var(--muted); font-size:14px; }
+  .version { margin:22px 0 14px; font-size:15px; color:#cfe0ff; }
+  .version span { color:var(--muted); font-size:13px; margin-left:8px; }
+  .download { display:block; text-align:center; text-decoration:none; color:#fff; font-weight:700;
+              padding:15px 18px; border-radius:12px; background:linear-gradient(135deg,var(--accent),#6a7dff);
+              box-shadow:0 10px 24px rgba(79,140,255,.35); }
+  .download:active { transform:translateY(1px); }
+  .hint { color:var(--muted); font-size:12px; text-align:center; margin:12px 0 22px; }
+  dl { margin:0; border-top:1px solid #243154; padding-top:16px; display:grid; gap:10px; }
+  dl div { display:flex; justify-content:space-between; gap:16px; font-size:13px; }
+  dt { color:var(--muted); white-space:nowrap; }
+  dd { margin:0; text-align:right; word-break:break-all; }
+  dd.sha { font-family:ui-monospace,Menlo,Consolas,monospace; font-size:11px; color:#b9c6e6; }
+  footer { display:flex; justify-content:center; gap:20px; margin-top:22px; font-size:13px; }
+  footer a { color:#9db8ff; text-decoration:none; }
+</style>
+</head>
+<body>
+<main class="card">
+  <div class="logo">PV</div>
+  <h1>PocketVM</h1>
+  <p class="sub">Android 上的 Linux 虚拟机 · 最新构建</p>
+  <div class="version">v$NEW_VERSION <span>versionCode $NEW_VERSION_CODE</span></div>
+  <a class="download" href="$apk_url">下载 APK · $apk_size</a>
+  <p class="hint">Android 8.0+ · arm64-v8a · 使用固定签名，可直接覆盖安装</p>
+  <dl>
+    <div><dt>构建时间</dt><dd>$build_time</dd></div>
+    <div><dt>文件大小</dt><dd>$apk_size</dd></div>
+    <div><dt>SHA-256</dt><dd class="sha">$apk_sha</dd></div>
+  </dl>
+  <footer>
+    <a href="https://github.com/$GITHUB_REPO/releases">全部版本</a>
+    <a href="https://github.com/$GITHUB_REPO">源码仓库</a>
+  </footer>
+</main>
+</body>
+</html>
+HTML
+
+  git -C "$page_dir" add index.html
+  git -C "$page_dir" -c user.name="${GIT_AUTHOR_NAME:-PocketVM Builder}" \
+      -c user.email="${GIT_AUTHOR_EMAIL:-whr0115@users.noreply.github.com}" \
+      commit -m "site: v$NEW_VERSION" >/dev/null 2>&1 \
+    || warn "下载页无变化"
+  git -C "$page_dir" -c http.extraHeader="Authorization: Basic $auth" \
+      push --force origin HEAD:gh-pages >/dev/null 2>&1 \
+    || die "推送下载页失败"
+
+  # 首次自动启用 GitHub Pages
+  local code
+  code="$(api -o /dev/null -w '%{http_code}' "https://api.github.com/repos/$GITHUB_REPO/pages")"
+  if [ "$code" = "404" ]; then
+    code="$(api -o /dev/null -w '%{http_code}' -X POST \
+      "https://api.github.com/repos/$GITHUB_REPO/pages" \
+      -H 'Content-Type: application/json' \
+      -d '{"source":{"branch":"gh-pages","path":"/"}}')"
+    if [ "$code" = "201" ]; then
+      log "GitHub Pages 已启用"
+    else
+      warn "启用 Pages 失败（HTTP $code），请到仓库 Settings → Pages 手动选择 gh-pages"
+    fi
+  fi
+
+  git worktree remove --force "$page_dir" >/dev/null 2>&1 || true
+  log "下载页已更新: $page_url"
+}
+
 # ---------- 主流程 ----------
 log "PocketVM 构建发布开始"
 ensure_jdk
@@ -416,4 +534,5 @@ bump_version
 build_apk
 commit_and_push
 publish_release
+publish_download_page
 log "完成：v$NEW_VERSION"

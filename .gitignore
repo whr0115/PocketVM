@@ -17,6 +17,9 @@ keystore/
 
 # 本地 GitHub token，供 ./build.sh 使用（绝不提交）
 .github_token
+
+# 下载页临时 worktree
+.pages-work/
 .DS_Store
 
 # 构建脚本产出的 APK 与本地工具链
