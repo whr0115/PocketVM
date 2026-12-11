@@ -20,8 +20,8 @@ android {
         //   也是把 targetSdk 锁在 28 来跑 proot 的。
         //   代价：上架 Play 不行（自用/侧载没问题），Android 14+ 会弹「旧版应用」提示。
         targetSdk = 28
-        versionCode = 15
-        versionName = "0.2.4"
+        versionCode = 16
+        versionName = "0.2.5"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
